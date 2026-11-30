@@ -44,6 +44,7 @@ export const settingsRouter = createTRPCRouter({
         lastName: true,
         imageUrl: true,
         githubUserId: true,
+        credits: true,
       },
     });
     if (!user) return null;
@@ -55,6 +56,33 @@ export const settingsRouter = createTRPCRouter({
       name,
       picture: user.imageUrl,
       githubUserId: user.githubUserId,
+      credits: user.credits,
+    };
+  }),
+
+  getCredits: protectedProcedure.query(async ({ ctx }) => {
+    const userId = ctx.user.userId!;
+    const user = await ctx.db.user.findUnique({
+      where: { id: userId },
+      select: { credits: true },
+    });
+    const transactions = await ctx.db.creditTransaction.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+      select: {
+        id: true,
+        createdAt: true,
+        amount: true,
+        balanceAfter: true,
+        reason: true,
+        projectId: true,
+        referenceId: true,
+      },
+    });
+    return {
+      balance: user?.credits ?? 0,
+      transactions,
     };
   }),
 

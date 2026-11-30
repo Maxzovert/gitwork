@@ -5,12 +5,26 @@ import { Document } from "@langchain/core/documents";
 import { Prisma } from "@prisma/client";
 import { summariseCode, generateEmbeddings as embedSummary } from "./gemini";
 import { db } from "@/server/db";
+import {
+  indexCost,
+  refundCredits,
+  resolveBillingUserId,
+  spendCredits,
+} from "@/lib/credits";
+import {
+  MAX_INCREMENTAL_FILES,
+  countChangedPaths,
+  diffBranchSince,
+  fetchFileContentsAtRef,
+  isZeroSha,
+  shouldFallbackToFull,
+} from "@/lib/github-diff";
 import { createGithubClient } from "./github-auth";
 import { parseGithubUrl } from "./github-url";
 
 dotenv.config();
 
-const MAX_FILES_TO_INDEX = 150;
+export const MAX_FILES_TO_INDEX = 150;
 const DELAY_BETWEEN_FILES_MS = 500;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -72,13 +86,35 @@ const isAppPath = (path: string) =>
     path,
   );
 
+export function isIndexablePath(path: string) {
+  if (!path || path.includes("..")) return false;
+  const lowered = path.replace(/\\/g, "/");
+  for (const ignore of IGNORE_PATHS) {
+    if (ignore.includes("*")) {
+      const re = new RegExp(
+        `^${ignore.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`,
+        "i",
+      );
+      const base = lowered.split("/").pop() ?? lowered;
+      if (re.test(base) || re.test(lowered)) return false;
+    } else if (
+      lowered === ignore ||
+      lowered.startsWith(`${ignore}/`) ||
+      lowered.includes(`/${ignore}/`)
+    ) {
+      return false;
+    }
+  }
+  return isSourceExtension(lowered) && !isNoiseFile(lowered);
+}
+
 /** Prefer real application source; skip configs/docs that pollute RAG. */
 const pickFilesToIndex = (docs: Document[]) => {
   const scored = docs
     .map((doc) => {
       const path = String(doc.metadata.source ?? "");
       let score = 100;
-      if (!isSourceExtension(path) || isNoiseFile(path)) score += 1000;
+      if (!isIndexablePath(path)) score += 1000;
       if (isAppPath(path)) score -= 50;
       if (path.includes("test") || path.includes("spec")) score += 20;
       // Prefer non-empty code
@@ -337,18 +373,176 @@ async function processFileForIndexing(params: {
   return { filename, contentHash };
 }
 
-async function updateJobProgress(jobId: string, data: {
-  totalFiles?: number;
-  processedFiles?: number;
-  failedFiles?: number;
-  status?: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
-  errorMessage?: string | null;
-  finishedAt?: Date | null;
-  commitSha?: string | null;
-}) {
+async function updateJobProgress(
+  jobId: string,
+  data: {
+    totalFiles?: number;
+    processedFiles?: number;
+    failedFiles?: number;
+    addedFiles?: number;
+    modifiedFiles?: number;
+    removedFiles?: number;
+    status?: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+    errorMessage?: string | null;
+    finishedAt?: Date | null;
+    commitSha?: string | null;
+    baseSha?: string | null;
+  },
+) {
   await db.indexingJob.update({
     where: { id: jobId },
     data,
+  });
+}
+
+async function upsertBranchIndexState(params: {
+  projectId: string;
+  branch: string;
+  lastIndexedCommitSha?: string | null;
+  pendingIndexSha?: string | null;
+  clearPending?: boolean;
+}) {
+  const existing = await db.branchIndexState.findUnique({
+    where: {
+      projectId_branch: {
+        projectId: params.projectId,
+        branch: params.branch,
+      },
+    },
+  });
+
+  const data = {
+    lastIndexedCommitSha:
+      params.lastIndexedCommitSha === undefined
+        ? existing?.lastIndexedCommitSha
+        : params.lastIndexedCommitSha,
+    pendingIndexSha: params.clearPending
+      ? null
+      : params.pendingIndexSha === undefined
+        ? existing?.pendingIndexSha
+        : params.pendingIndexSha,
+    lastIndexedAt: params.lastIndexedCommitSha
+      ? new Date()
+      : existing?.lastIndexedAt,
+  };
+
+  return db.branchIndexState.upsert({
+    where: {
+      projectId_branch: {
+        projectId: params.projectId,
+        branch: params.branch,
+      },
+    },
+    create: {
+      projectId: params.projectId,
+      branch: params.branch,
+      lastIndexedCommitSha: params.lastIndexedCommitSha ?? null,
+      pendingIndexSha: params.clearPending
+        ? null
+        : (params.pendingIndexSha ?? null),
+      lastIndexedAt: params.lastIndexedCommitSha ? new Date() : null,
+    },
+    update: data,
+  });
+}
+
+export async function queuePendingIndexSha(params: {
+  projectId: string;
+  branch: string;
+  pendingIndexSha: string;
+}) {
+  await upsertBranchIndexState({
+    projectId: params.projectId,
+    branch: params.branch,
+    pendingIndexSha: params.pendingIndexSha,
+  });
+}
+
+async function chargeIndexingCredits(params: {
+  projectId: string;
+  fileCount: number;
+  jobId: string;
+  triggeredByUserId?: string | null;
+}) {
+  const amount = indexCost(params.fileCount);
+  if (amount <= 0) return { userId: null as string | null, spent: 0 };
+
+  const userId = await resolveBillingUserId(
+    params.projectId,
+    params.triggeredByUserId,
+  );
+  if (!userId) return { userId: null, spent: 0 };
+
+  await spendCredits({
+    userId,
+    amount,
+    reason: "INDEX",
+    projectId: params.projectId,
+    referenceId: params.jobId,
+  });
+  return { userId, spent: amount };
+}
+
+async function finalizeBranchIndex(params: {
+  projectId: string;
+  branch: string;
+  commitSha: string;
+  preserveActiveBranch?: boolean;
+}) {
+  await upsertBranchIndexState({
+    projectId: params.projectId,
+    branch: params.branch,
+    lastIndexedCommitSha: params.commitSha,
+    clearPending: true,
+  });
+
+  await db.project.update({
+    where: { id: params.projectId },
+    data: {
+      ...(params.preserveActiveBranch ? {} : { activeBranch: params.branch }),
+      lastIndexedAt: new Date(),
+      lastIndexedCommitSha: params.commitSha,
+    },
+  });
+}
+
+async function maybeStartPendingFollowUp(params: {
+  projectId: string;
+  githubUrl: string;
+  branch: string;
+  githubToken?: string;
+  triggeredByUserId?: string | null;
+  preserveActiveBranch?: boolean;
+}) {
+  const state = await db.branchIndexState.findUnique({
+    where: {
+      projectId_branch: {
+        projectId: params.projectId,
+        branch: params.branch,
+      },
+    },
+  });
+
+  const pending = state?.pendingIndexSha;
+  const base = state?.lastIndexedCommitSha;
+  if (!pending || !base || pending === base) return;
+
+  await upsertBranchIndexState({
+    projectId: params.projectId,
+    branch: params.branch,
+    clearPending: true,
+  });
+
+  await startIndexingJob({
+    projectId: params.projectId,
+    githubUrl: params.githubUrl,
+    branch: params.branch,
+    githubToken: params.githubToken,
+    triggeredByUserId: params.triggeredByUserId ?? undefined,
+    preserveActiveBranch: params.preserveActiveBranch,
+    mode: "INCREMENTAL",
+    baseSha: base,
+    headSha: pending,
   });
 }
 
@@ -358,11 +552,18 @@ export async function runIndexingJob(
   githubUrl: string,
   branch: string,
   githubToken?: string,
+  options?: {
+    preserveActiveBranch?: boolean;
+    triggeredByUserId?: string | null;
+  },
 ) {
   await updateJobProgress(jobId, {
     status: "PROCESSING",
     errorMessage: null,
   });
+
+  let billedUserId: string | null = null;
+  let billedAmount = 0;
 
   try {
     const [docs, commitSha, existingRows] = await Promise.all([
@@ -379,6 +580,15 @@ export async function runIndexingJob(
     ]);
 
     const filesToIndex = pickFilesToIndex(docs);
+    const charge = await chargeIndexingCredits({
+      projectId,
+      fileCount: filesToIndex.length,
+      jobId,
+      triggeredByUserId: options?.triggeredByUserId,
+    });
+    billedUserId = charge.userId;
+    billedAmount = charge.spent;
+
     await updateJobProgress(jobId, {
       totalFiles: filesToIndex.length,
       commitSha,
@@ -393,6 +603,7 @@ export async function runIndexingJob(
 
     let processedFiles = 0;
     let failedFiles = 0;
+    let modifiedFiles = 0;
 
     for (let index = 0; index < filesToIndex.length; index++) {
       const doc = filesToIndex[index]!;
@@ -408,6 +619,7 @@ export async function runIndexingJob(
             branch,
             doc,
           });
+          modifiedFiles++;
         }
       } catch (error) {
         failedFiles++;
@@ -418,6 +630,7 @@ export async function runIndexingJob(
       await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
+        modifiedFiles,
       });
 
       if (index < filesToIndex.length - 1) {
@@ -439,13 +652,11 @@ export async function runIndexingJob(
       });
     }
 
-    await db.project.update({
-      where: { id: projectId },
-      data: {
-        activeBranch: branch,
-        lastIndexedAt: new Date(),
-        lastIndexedCommitSha: commitSha,
-      },
+    await finalizeBranchIndex({
+      projectId,
+      branch,
+      commitSha,
+      preserveActiveBranch: options?.preserveActiveBranch,
     });
 
     await backfillNullEmbeddings(projectId);
@@ -454,6 +665,8 @@ export async function runIndexingJob(
       status: failedFiles > 0 ? "FAILED" : "COMPLETED",
       failedFiles,
       processedFiles,
+      removedFiles: removedFiles.length,
+      modifiedFiles,
       finishedAt: new Date(),
       errorMessage:
         failedFiles > 0
@@ -461,8 +674,259 @@ export async function runIndexingJob(
           : null,
       commitSha,
     });
+
+    await maybeStartPendingFollowUp({
+      projectId,
+      githubUrl,
+      branch,
+      githubToken,
+      triggeredByUserId: options?.triggeredByUserId,
+      preserveActiveBranch: options?.preserveActiveBranch,
+    });
   } catch (error) {
     console.error("Indexing job failed:", error);
+    if (billedUserId && billedAmount > 0) {
+      await refundCredits({
+        userId: billedUserId,
+        amount: billedAmount,
+        projectId,
+        referenceId: jobId,
+      }).catch(() => undefined);
+    }
+    await updateJobProgress(jobId, {
+      status: "FAILED",
+      finishedAt: new Date(),
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+export async function runIncrementalIndexingJob(
+  jobId: string,
+  projectId: string,
+  githubUrl: string,
+  branch: string,
+  baseSha: string,
+  headSha: string,
+  githubToken?: string,
+  options?: {
+    preserveActiveBranch?: boolean;
+    triggeredByUserId?: string | null;
+  },
+) {
+  await updateJobProgress(jobId, {
+    status: "PROCESSING",
+    errorMessage: null,
+    baseSha,
+    commitSha: headSha,
+  });
+
+  let billedUserId: string | null = null;
+  let billedAmount = 0;
+
+  try {
+    const diff = await diffBranchSince({
+      githubUrl,
+      baseSha,
+      headSha,
+      githubToken,
+    });
+
+    if (shouldFallbackToFull(diff)) {
+      console.warn(
+        `Incremental indexing falling back to full: ${diff.status} ${diff.reason ?? ""}`,
+      );
+      await db.indexingJob.update({
+        where: { id: jobId },
+        data: { mode: "FULL" },
+      });
+      await runIndexingJob(jobId, projectId, githubUrl, branch, githubToken, options);
+      return;
+    }
+
+    if (diff.status === "empty" || countChangedPaths(diff) === 0) {
+      await finalizeBranchIndex({
+        projectId,
+        branch,
+        commitSha: headSha,
+        preserveActiveBranch: options?.preserveActiveBranch,
+      });
+      await updateJobProgress(jobId, {
+        status: "COMPLETED",
+        totalFiles: 0,
+        processedFiles: 0,
+        finishedAt: new Date(),
+        commitSha: headSha,
+      });
+      return;
+    }
+
+    const existingCount = await db.sourceCodeEmbeddings.count({
+      where: { projectId, branch },
+    });
+    const existingRows = await db.sourceCodeEmbeddings.findMany({
+      where: { projectId, branch },
+      select: { filename: true, contentHash: true },
+    });
+    const existingByFilename = new Map(
+      existingRows.map((row) => [row.filename, row]),
+    );
+
+    const removedPaths = [
+      ...diff.removed.filter(isIndexablePath),
+      ...diff.renamed.map((r) => r.from).filter(isIndexablePath),
+    ];
+
+    const upsertCandidates = [
+      ...diff.added,
+      ...diff.modified,
+      ...diff.renamed.map((r) => r.to),
+    ]
+      .filter(isIndexablePath)
+      .filter((path, index, arr) => arr.indexOf(path) === index);
+
+    if (upsertCandidates.length > MAX_INCREMENTAL_FILES) {
+      console.warn(
+        `Incremental change set too large (${upsertCandidates.length}); falling back to full`,
+      );
+      await db.indexingJob.update({
+        where: { id: jobId },
+        data: { mode: "FULL" },
+      });
+      await runIndexingJob(jobId, projectId, githubUrl, branch, githubToken, options);
+      return;
+    }
+
+    // Do not grow past the full-index cap for brand-new paths.
+    const pathsToFetch = upsertCandidates.filter((path) => {
+      if (existingByFilename.has(path)) return true;
+      return existingCount < MAX_FILES_TO_INDEX;
+    });
+
+    const charge = await chargeIndexingCredits({
+      projectId,
+      fileCount: pathsToFetch.length,
+      jobId,
+      triggeredByUserId: options?.triggeredByUserId,
+    });
+    billedUserId = charge.userId;
+    billedAmount = charge.spent;
+
+    await updateJobProgress(jobId, {
+      totalFiles: pathsToFetch.length + removedPaths.length,
+      addedFiles: diff.added.filter(isIndexablePath).length,
+      modifiedFiles: diff.modified.filter(isIndexablePath).length,
+      removedFiles: removedPaths.length,
+      commitSha: headSha,
+      baseSha,
+    });
+
+    if (removedPaths.length) {
+      await db.sourceCodeEmbeddings.deleteMany({
+        where: {
+          projectId,
+          branch,
+          filename: { in: removedPaths },
+        },
+      });
+    }
+
+    const contents = await fetchFileContentsAtRef({
+      githubUrl,
+      ref: headSha,
+      paths: pathsToFetch,
+      githubToken,
+    });
+
+    let processedFiles = 0;
+    let failedFiles = 0;
+    let modifiedFiles = 0;
+    let addedFiles = 0;
+
+    for (let index = 0; index < pathsToFetch.length; index++) {
+      const filename = pathsToFetch[index]!;
+      const file = contents.get(filename);
+      if (!file) {
+        failedFiles++;
+        processedFiles++;
+        continue;
+      }
+
+      const contentHash = hashContent(file.content);
+      const existing = existingByFilename.get(filename);
+      const isNew = !existing;
+
+      try {
+        if (existing?.contentHash !== contentHash) {
+          const doc = new Document({
+            pageContent: file.content,
+            metadata: { source: filename, sha: file.sha },
+          });
+          await processFileForIndexing({ projectId, branch, doc });
+          if (isNew) addedFiles++;
+          else modifiedFiles++;
+        }
+      } catch (error) {
+        failedFiles++;
+        console.error(`Incremental skip ${filename}:`, error);
+      }
+
+      processedFiles++;
+      await updateJobProgress(jobId, {
+        processedFiles,
+        failedFiles,
+        addedFiles,
+        modifiedFiles,
+      });
+
+      if (index < pathsToFetch.length - 1) {
+        await sleep(DELAY_BETWEEN_FILES_MS);
+      }
+    }
+
+    await finalizeBranchIndex({
+      projectId,
+      branch,
+      commitSha: headSha,
+      preserveActiveBranch: options?.preserveActiveBranch,
+    });
+
+    await backfillNullEmbeddings(projectId);
+
+    await updateJobProgress(jobId, {
+      status: failedFiles > 0 ? "FAILED" : "COMPLETED",
+      failedFiles,
+      processedFiles,
+      addedFiles,
+      modifiedFiles,
+      removedFiles: removedPaths.length,
+      finishedAt: new Date(),
+      errorMessage:
+        failedFiles > 0
+          ? `${failedFiles} file(s) failed during incremental indexing`
+          : null,
+      commitSha: headSha,
+      baseSha,
+    });
+
+    await maybeStartPendingFollowUp({
+      projectId,
+      githubUrl,
+      branch,
+      githubToken,
+      triggeredByUserId: options?.triggeredByUserId,
+      preserveActiveBranch: options?.preserveActiveBranch,
+    });
+  } catch (error) {
+    console.error("Incremental indexing failed:", error);
+    if (billedUserId && billedAmount > 0) {
+      await refundCredits({
+        userId: billedUserId,
+        amount: billedAmount,
+        projectId,
+        referenceId: jobId,
+      }).catch(() => undefined);
+    }
     await updateJobProgress(jobId, {
       status: "FAILED",
       finishedAt: new Date(),
@@ -479,12 +943,16 @@ export async function startIndexingJob(params: {
   triggeredByUserId?: string;
   /** When true, do not overwrite project.activeBranch (e.g. webhook reindex). */
   preserveActiveBranch?: boolean;
+  mode?: "FULL" | "INCREMENTAL";
+  baseSha?: string | null;
+  headSha?: string | null;
 }) {
   const defaultBranch = await getDefaultBranch(
     params.githubUrl,
     params.githubToken,
   );
   const branch = params.branch || defaultBranch;
+  const mode = params.mode ?? "FULL";
 
   await db.project.update({
     where: { id: params.projectId },
@@ -494,22 +962,69 @@ export async function startIndexingJob(params: {
     },
   });
 
+  let baseSha = params.baseSha ?? null;
+  if (mode === "INCREMENTAL" && !baseSha) {
+    const state = await db.branchIndexState.findUnique({
+      where: {
+        projectId_branch: { projectId: params.projectId, branch },
+      },
+    });
+    baseSha =
+      state?.lastIndexedCommitSha ??
+      (
+        await db.project.findUnique({
+          where: { id: params.projectId },
+          select: { lastIndexedCommitSha: true },
+        })
+      )?.lastIndexedCommitSha ??
+      null;
+  }
+
+  const headSha =
+    params.headSha ??
+    (await getBranchHeadSha(params.githubUrl, branch, params.githubToken));
+
+  const useIncremental =
+    mode === "INCREMENTAL" && baseSha && !isZeroSha(baseSha) && baseSha !== headSha;
+
   const job = await db.indexingJob.create({
     data: {
       projectId: params.projectId,
       branch,
       triggeredByUserId: params.triggeredByUserId,
       status: "QUEUED",
+      mode: useIncremental ? "INCREMENTAL" : "FULL",
+      baseSha: useIncremental ? baseSha : null,
+      commitSha: headSha,
     },
   });
 
-  void runIndexingJob(
-    job.id,
-    params.projectId,
-    params.githubUrl,
-    branch,
-    params.githubToken,
-  );
+  const runOptions = {
+    preserveActiveBranch: params.preserveActiveBranch,
+    triggeredByUserId: params.triggeredByUserId,
+  };
+
+  if (useIncremental && baseSha) {
+    void runIncrementalIndexingJob(
+      job.id,
+      params.projectId,
+      params.githubUrl,
+      branch,
+      baseSha,
+      headSha,
+      params.githubToken,
+      runOptions,
+    );
+  } else {
+    void runIndexingJob(
+      job.id,
+      params.projectId,
+      params.githubUrl,
+      branch,
+      params.githubToken,
+      runOptions,
+    );
+  }
 
   return job;
 }
@@ -527,9 +1042,19 @@ export async function hasActiveIndexingJob(projectId: string) {
 
 /** Start indexing only when no QUEUED/PROCESSING job exists for the project. */
 export async function startIndexingJobIfIdle(
-  params: Parameters<typeof startIndexingJob>[0],
+  params: Parameters<typeof startIndexingJob>[0] & {
+    /** When a job is already running, queue this SHA for a follow-up incremental run. */
+    queueIfBusy?: string | null;
+  },
 ) {
   if (await hasActiveIndexingJob(params.projectId)) {
+    if (params.queueIfBusy && params.branch) {
+      await queuePendingIndexSha({
+        projectId: params.projectId,
+        branch: params.branch,
+        pendingIndexSha: params.queueIfBusy,
+      });
+    }
     return null;
   }
   return await startIndexingJob(params);

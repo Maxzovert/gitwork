@@ -179,10 +179,16 @@ export default function IndexingPanel({ className }: { className?: string }) {
             />
           </div>
           <p className="text-xs text-slate">
-            {indexingStatus.data.job.processedFiles}/
+            {indexingStatus.data.job.mode === "INCREMENTAL"
+              ? "Incremental"
+              : "Full"}{" "}
+            · {indexingStatus.data.job.processedFiles}/
             {indexingStatus.data.job.totalFiles || 0} files processed
             {indexingStatus.data.job.failedFiles
               ? ` · ${indexingStatus.data.job.failedFiles} failed`
+              : ""}
+            {indexingStatus.data.job.mode === "INCREMENTAL"
+              ? ` · +${indexingStatus.data.job.addedFiles ?? 0} ~${indexingStatus.data.job.modifiedFiles ?? 0} −${indexingStatus.data.job.removedFiles ?? 0}`
               : ""}
             {indexingStatus.data.job.branch
               ? ` · Branch ${indexingStatus.data.job.branch}`

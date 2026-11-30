@@ -6,8 +6,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUser } from "@auth0/nextjs-auth0";
 import {
-  ChevronDown,
-  ChevronRight,
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -136,6 +134,12 @@ export function MarkdownAnswer({ content }: { content: string }) {
   );
 }
 
+type AskTurn = {
+  question: string;
+  answer: string;
+  fileReferences: FileReference[];
+};
+
 type AskQuestionCardProps = {
   className?: string;
 };
@@ -145,6 +149,9 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
   const profile = api.settings.getProfile.useQuery(undefined, {
     staleTime: 60_000,
   });
+  const credits = api.settings.getCredits.useQuery(undefined, {
+    staleTime: 15_000,
+  });
   const user = {
     picture: auth0User?.picture ?? profile.data?.picture ?? null,
   };
@@ -152,14 +159,16 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
   const utils = api.useUtils();
 
   const [question, setQuestion] = useState("");
+  const [followUp, setFollowUp] = useState("");
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [fileReferences, setFileReferences] = useState<FileReference[]>([]);
-  const [answer, setAnswer] = useState("");
-  const [askedQuestion, setAskedQuestion] = useState("");
-  const [refsOpen, setRefsOpen] = useState(true);
+  const [turns, setTurns] = useState<AskTurn[]>([]);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threadBranch, setThreadBranch] = useState<string | null>(null);
+  const [streamingAnswer, setStreamingAnswer] = useState("");
+  const [streamingQuestion, setStreamingQuestion] = useState("");
+  const [streamingRefs, setStreamingRefs] = useState<FileReference[]>([]);
   const [selectedBranch, setSelectedBranch] = useState("");
-  const [savedToQa, setSavedToQa] = useState(false);
 
   const membership = api.project.getMyMembership.useQuery(
     { projectId: project?.id ?? "" },
@@ -205,17 +214,11 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
     onError: (err) => toast.error(err.message),
   });
 
-  const saveAnswer = api.project.saveAnswer.useMutation({
-    onSuccess: async () => {
-      toast.success("Saved to Q&A");
-      await utils.project.getQuestions.invalidate({
-        projectId: project?.id ?? "",
-      });
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
   const onBranchChange = (branch: string) => {
+    if (threadId) {
+      toast.message("Start a new thread to change branch");
+      return;
+    }
     setSelectedBranch(branch);
     if (
       !project?.id ||
@@ -228,58 +231,104 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
     updateActiveBranch.mutate({ projectId: project.id, branch });
   };
 
-  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!project?.id || !question.trim()) return;
+  const resetThread = () => {
+    setThreadId(null);
+    setThreadBranch(null);
+    setTurns([]);
+    setStreamingAnswer("");
+    setStreamingQuestion("");
+    setStreamingRefs([]);
+    setFollowUp("");
+  };
 
-    const asked = question.trim();
+  const runAsk = async (asked: string) => {
+    if (!project?.id || !asked.trim()) return;
+
     setLoading(true);
     setOpen(true);
-    setAnswer("");
-    setFileReferences([]);
-    setAskedQuestion(asked);
-    setRefsOpen(true);
-    setSavedToQa(false);
-    setQuestion("");
-
-    let streamed = "";
-    let refs: FileReference[] = [];
+    setStreamingQuestion(asked);
+    setStreamingAnswer("");
+    setStreamingRefs([]);
 
     try {
-      const { output, fileReferences: rawRefs } = await askQuestion(
-        asked,
-        project.id,
-        selectedBranch || null,
-      );
-      refs = rawRefs.map((r) => ({
+      const result = await askQuestion({
+        question: asked,
+        projectId: project.id,
+        threadId,
+        branch: selectedBranch || null,
+      });
+
+      setThreadId(result.threadId);
+      setThreadBranch(result.branch);
+
+      const refs: FileReference[] = result.fileReferences.map((r) => ({
         filename: r.filename,
         sourceCode: r.sourcecode,
         summary: r.summary,
       }));
-      setFileReferences(refs);
+      setStreamingRefs(refs);
 
-      for await (const delta of readStreamableValue(output)) {
+      let streamed = "";
+      for await (const delta of readStreamableValue(result.output)) {
         if (delta) {
           streamed += delta;
-          setAnswer(streamed);
+          setStreamingAnswer(streamed);
         }
       }
 
-      if (streamed.trim()) {
-        await saveAnswer.mutateAsync({
-          projectId: project.id,
+      setTurns((prev) => [
+        ...prev,
+        {
           question: asked,
-          fileReference: refs,
           answer: streamed,
-        });
-        setSavedToQa(true);
-      }
+          fileReferences: refs,
+        },
+      ]);
+      setStreamingAnswer("");
+      setStreamingQuestion("");
+      setStreamingRefs([]);
+
+      await Promise.all([
+        utils.project.getQuestions.invalidate({ projectId: project.id }),
+        utils.project.getThreads.invalidate({ projectId: project.id }),
+        utils.settings.getCredits.invalidate(),
+      ]);
     } catch (error) {
       console.error(error);
-      toast.error("Failed to get an answer. Try again.");
+      const message =
+        error instanceof Error ? error.message : "Failed to get an answer";
+      toast.error(
+        message.startsWith("Out of credits")
+          ? message
+          : "Failed to get an answer. Try again.",
+      );
     } finally {
       setLoading(false);
     }
+  };
+
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!project?.id || !question.trim()) return;
+    if ((credits.data?.balance ?? 1) < 1) {
+      toast.error("Out of credits. This question needs 1 credit.");
+      return;
+    }
+    const asked = question.trim();
+    setQuestion("");
+    await runAsk(asked);
+  };
+
+  const onFollowUp = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!followUp.trim() || loading) return;
+    if ((credits.data?.balance ?? 1) < 1) {
+      toast.error("Out of credits. This question needs 1 credit.");
+      return;
+    }
+    const asked = followUp.trim();
+    setFollowUp("");
+    await runAsk(asked);
   };
 
   const repoLabel = (p: { name: string; githubUrl: string }) => {
@@ -294,113 +343,124 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
 
   return (
     <>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next && !loading) {
+            // keep thread for follow-ups when reopening via Ask again
+          }
+        }}
+      >
         <DialogContent className="flex max-h-[88vh] w-full flex-col gap-0 overflow-hidden border-dust bg-white p-0 shadow-xl sm:max-w-4xl">
           <DialogHeader className="shrink-0 border-b border-dust bg-lifted px-5 py-4 pr-14 text-left sm:px-6">
             <div className="flex items-start gap-3">
               <GitworkLogo size={34} className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <DialogTitle className="font-display text-[15px] font-semibold tracking-[-0.02em] text-ink">
-                  Gitwork Answer
+                  Codebase thread
                 </DialogTitle>
                 <DialogDescription className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-slate">
-                  {askedQuestion || "Your question"}
+                  {threadBranch
+                    ? `Branch ${threadBranch} · ${turns.length || 1} turn${(turns.length || 1) === 1 ? "" : "s"}`
+                    : "Follow-ups stay on the same branch and file context"}
                 </DialogDescription>
               </div>
-              {savedToQa ? (
-                <span className="shrink-0 rounded-full bg-[#eceae6] px-2.5 py-1 text-xs font-medium text-[#696969]">
-                  In Q&A
-                </span>
-              ) : answer ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 border-dust text-sm"
-                  disabled={!project?.id || saveAnswer.isPending}
-                  onClick={() => {
-                    if (!project?.id) return;
-                    saveAnswer.mutate(
-                      {
-                        projectId: project.id,
-                        question: askedQuestion,
-                        fileReference: fileReferences,
-                        answer: answer,
-                      },
-                      { onSuccess: () => setSavedToQa(true) },
-                    );
-                  }}
-                >
-                  {saveAnswer.isPending ? "Saving…" : "Save"}
-                </Button>
-              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 border-dust text-sm"
+                disabled={loading}
+                onClick={() => {
+                  resetThread();
+                  setOpen(false);
+                }}
+              >
+                New thread
+              </Button>
             </div>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto bg-canvas/40 px-5 py-5 sm:px-6">
-            <section>
-              <h3 className="mb-2.5 text-[10px] font-semibold tracking-[0.16em] text-slate uppercase">
-                Answer
-              </h3>
-              {loading && !answer ? (
-                <div className="flex items-center gap-2.5 rounded-xl border border-dashed border-dust bg-lifted px-4 py-7 text-sm text-slate">
-                  <Loader2 className="size-4 animate-spin text-signal" />
-                  Thinking through your codebase…
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-canvas/40 px-5 py-5 sm:px-6">
+            {turns.map((turn, index) => (
+              <section key={`${turn.question}-${index}`} className="space-y-3">
+                <div className="rounded-xl border border-dust bg-lifted px-4 py-3 text-sm font-medium text-ink">
+                  {turn.question}
                 </div>
-              ) : answer ? (
                 <div className="rounded-xl border border-dust bg-white px-4 py-4 shadow-sm">
-                  <MarkdownAnswer content={answer} />
-                  {loading ? (
+                  <MarkdownAnswer content={turn.answer} />
+                </div>
+                {turn.fileReferences.length > 0 ? (
+                  <details className="group">
+                    <summary className="cursor-pointer text-[10px] font-semibold tracking-[0.16em] text-slate uppercase">
+                      File references ({turn.fileReferences.length})
+                    </summary>
+                    <div className="mt-2">
+                      <FileReferences
+                        files={turn.fileReferences}
+                        githubUrl={project?.githubUrl}
+                        branch={threadBranch || selectedBranch || null}
+                      />
+                    </div>
+                  </details>
+                ) : null}
+              </section>
+            ))}
+
+            {loading ? (
+              <section className="space-y-3">
+                {streamingQuestion ? (
+                  <div className="rounded-xl border border-dust bg-lifted px-4 py-3 text-sm font-medium text-ink">
+                    {streamingQuestion}
+                  </div>
+                ) : null}
+                {streamingAnswer ? (
+                  <div className="rounded-xl border border-dust bg-white px-4 py-4 shadow-sm">
+                    <MarkdownAnswer content={streamingAnswer} />
                     <span className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate">
                       <Loader2 className="size-3 animate-spin text-signal" />
                       Streaming…
                     </span>
-                  ) : null}
-                </div>
-              ) : (
-                <p className="text-sm text-slate">No answer yet.</p>
-              )}
-            </section>
-
-            <section>
-              <button
-                type="button"
-                onClick={() => setRefsOpen((v) => !v)}
-                className="group mb-2.5 flex w-full items-center justify-between gap-2 text-left"
-              >
-                <h3 className="text-[10px] font-semibold tracking-[0.16em] text-slate uppercase">
-                  File references
-                  {fileReferences.length > 0 ? (
-                    <span className="ml-1.5 font-mono tracking-normal text-slate/80 normal-case">
-                      {fileReferences.length}
-                    </span>
-                  ) : null}
-                </h3>
-                {refsOpen ? (
-                  <ChevronDown className="size-4 text-slate transition-colors group-hover:text-ink" />
-                ) : (
-                  <ChevronRight className="size-4 text-slate transition-colors group-hover:text-ink" />
-                )}
-              </button>
-              {refsOpen ? (
-                loading && fileReferences.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-dust bg-lifted px-4 py-5 text-sm text-slate">
-                    Gathering relevant files…
                   </div>
                 ) : (
+                  <div className="flex items-center gap-2.5 rounded-xl border border-dashed border-dust bg-lifted px-4 py-7 text-sm text-slate">
+                    <Loader2 className="size-4 animate-spin text-signal" />
+                    Thinking through your codebase…
+                  </div>
+                )}
+                {streamingRefs.length > 0 ? (
                   <FileReferences
-                    files={fileReferences}
+                    files={streamingRefs}
                     githubUrl={project?.githubUrl}
-                    branch={
-                      selectedBranch ||
-                      indexingStatus.data?.project?.activeBranch ||
-                      branches.data?.defaultBranch ||
-                      null
-                    }
+                    branch={threadBranch || selectedBranch || null}
                   />
-                )
-              ) : null}
-            </section>
+                ) : null}
+              </section>
+            ) : null}
           </div>
+
+          <form
+            onSubmit={onFollowUp}
+            className="shrink-0 border-t border-dust bg-white px-5 py-3 sm:px-6"
+          >
+            <div className="relative">
+              <Input
+                value={followUp}
+                onChange={(e) => setFollowUp(e.target.value)}
+                placeholder="Ask a follow-up…"
+                disabled={loading || !project?.id}
+                className="h-11 rounded-full border-dust bg-white pr-24 text-sm"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                disabled={loading || !followUp.trim()}
+                className="absolute top-1/2 right-1.5 h-8 -translate-y-1/2 rounded-full px-3"
+              >
+                Send
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -425,8 +485,12 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
               Ask the codebase
             </h3>
             <p className="mt-2 text-sm leading-relaxed text-slate">
-              Ask anything about the indexed code, then choose the repository
-              and branch.
+              Ask anything about the indexed code. Follow-ups keep branch and
+              file context. 1 credit per turn
+              {typeof credits.data?.balance === "number"
+                ? ` · ${credits.data.balance} left`
+                : ""}
+              .
             </p>
           </div>
 
@@ -494,6 +558,7 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
                 value={selectedBranch}
                 onChange={onBranchChange}
                 disabled={
+                  Boolean(threadId) ||
                   !branches.data?.branches?.length ||
                   updateActiveBranch.isPending
                 }

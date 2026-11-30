@@ -114,6 +114,8 @@ export default function SettingsPage() {
   const { project, projects, projectId, setProjectId } = useProjects();
   const { data: settings, isLoading: settingsLoading } =
     api.settings.getSettings.useQuery();
+  const { data: credits, isLoading: creditsLoading } =
+    api.settings.getCredits.useQuery();
   const { data: tokens, isLoading: tokensLoading } =
     api.settings.listTokens.useQuery();
   const { data: membership } = api.project.getMyMembership.useQuery(
@@ -196,8 +198,64 @@ export default function SettingsPage() {
     <div className="space-y-8">
       <PageHeader
         title="Settings"
-        description="Manage notifications, encrypted API tokens, and the active project."
+        description="Manage credits, notifications, encrypted API tokens, and the active project."
       />
+
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <KeyRound className="size-4 text-[#696969]" />
+          <h2 className="text-base font-semibold tracking-[-0.02em] text-[#141413]">
+            Credits
+          </h2>
+        </div>
+        <div className="rounded-2xl border border-[#d1cdc7] bg-white p-4">
+          {creditsLoading ? (
+            <Skeleton className="h-8 w-40" />
+          ) : (
+            <>
+              <p className="font-display text-2xl tracking-[-0.03em] text-[#141413]">
+                {credits?.balance ?? 0}{" "}
+                <span className="text-sm font-medium text-[#696969]">
+                  remaining
+                </span>
+              </p>
+              <p className="mt-1 text-sm text-[#696969]">
+                Q&A 1 · Overview 5 · Meeting 10 · Digest 5 · Changelog 3 ·
+                Index ceil(files/5)
+              </p>
+              <div className="mt-4 max-h-56 space-y-2 overflow-y-auto">
+                {(credits?.transactions ?? []).length === 0 ? (
+                  <p className="text-sm text-[#696969]">No usage yet.</p>
+                ) : (
+                  credits?.transactions.map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="flex items-center justify-between gap-3 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-[#141413]">
+                          {tx.reason}
+                        </p>
+                        <p className="text-xs text-[#696969]">
+                          {new Date(tx.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <p
+                        className={cn(
+                          "shrink-0 font-medium",
+                          tx.amount < 0 ? "text-[#cf4500]" : "text-emerald-700",
+                        )}
+                      >
+                        {tx.amount > 0 ? `+${tx.amount}` : tx.amount}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
 
       <section className="space-y-4">
         <div className="flex items-center gap-2">

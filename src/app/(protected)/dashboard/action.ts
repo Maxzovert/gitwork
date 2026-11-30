@@ -1,21 +1,39 @@
 "use server";
 
-import { streamText } from "ai";
+import { streamText, type ModelMessage } from "ai";
 import { createStreamableValue } from "@ai-sdk/rsc";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
+
+import { getSessionUser } from "@/lib/auth0";
+import {
+  CREDIT_COSTS,
+  InsufficientCreditsError,
+  refundCredits,
+  spendCredits,
+} from "@/lib/credits";
 import { generateEmbeddings } from "@/lib/gemini";
 import { backfillNullEmbeddings } from "@/lib/github-loader";
-import { getSessionUser } from "@/lib/auth0";
 import { db } from "@/server/db";
 
 const google = createGoogleGenerativeAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
+const MAX_FILE_CHARS = 6000;
+const MAX_HISTORY_TURNS = 8;
+
 type SourceMatch = {
   filename: string;
   sourcecode: string;
   summary: string;
+};
+
+export type AskQuestionResult = {
+  output: ReturnType<typeof createStreamableValue<string>>["value"];
+  fileReferences: SourceMatch[];
+  threadId: string;
+  turnIndex: number;
+  branch: string;
 };
 
 async function getProjectBranch(projectId: string, branchOverride?: string | null) {
@@ -97,7 +115,6 @@ const STOP_WORDS = new Set([
   "explain",
 ]);
 
-/** Pull searchable tokens like "csv", "export" out of the user question. */
 function extractSearchTerms(question: string): string[] {
   const tokens = question
     .toLowerCase()
@@ -105,7 +122,6 @@ function extractSearchTerms(question: string): string[] {
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 
-  // Prefer distinctive terms first (csv, export, lead, …)
   const unique = [...new Set(tokens)];
   return unique.slice(0, 6);
 }
@@ -120,6 +136,11 @@ function mergeUnique(primary: SourceMatch[], secondary: SourceMatch[], limit = 1
     if (out.length >= limit) break;
   }
   return out;
+}
+
+function truncateSource(code: string) {
+  if (code.length <= MAX_FILE_CHARS) return code;
+  return `${code.slice(0, MAX_FILE_CHARS)}\n\n/* …truncated… */`;
 }
 
 async function searchByKeywords(
@@ -177,7 +198,6 @@ async function searchByVector(
   )) as SourceMatch[];
 }
 
-/** Keyword hits first (exact symbols like csv/export), then vector neighbors. */
 async function searchSimilarFiles(
   projectId: string,
   question: string,
@@ -197,11 +217,48 @@ async function searchSimilarFiles(
   return mergeUnique(keywordHits, vectorHits, 10);
 }
 
-export async function askQuestion(
-  question: string,
+async function loadPinnedFiles(
   projectId: string,
-  branch?: string | null,
+  branch: string,
+  filenames: string[],
 ) {
+  if (!filenames.length) return [] as SourceMatch[];
+  const rows = await db.sourceCodeEmbeddings.findMany({
+    where: {
+      projectId,
+      branch,
+      filename: { in: filenames },
+    },
+    select: {
+      filename: true,
+      sourcecode: true,
+      summary: true,
+    },
+  });
+  return rows;
+}
+
+function buildSearchQuery(
+  question: string,
+  priorQuestions: string[],
+): string {
+  if (!priorQuestions.length) return question;
+  if (question.trim().split(/\s+/).length >= 8) return question;
+  const prev = priorQuestions[priorQuestions.length - 1] ?? "";
+  return `${prev}\n${question}`;
+}
+
+export async function askQuestion(params: {
+  question: string;
+  projectId: string;
+  threadId?: string | null;
+  branch?: string | null;
+}): Promise<AskQuestionResult> {
+  const question = params.question.trim();
+  if (!question) {
+    throw new Error("Question is required");
+  }
+
   const sessionUser = await getSessionUser();
   const userId = sessionUser?.userId;
   if (!userId) {
@@ -211,7 +268,7 @@ export async function askQuestion(
   const membership = await db.userToProject.findFirst({
     where: {
       userId,
-      projectId,
+      projectId: params.projectId,
       project: { deletedAt: null },
     },
   });
@@ -219,78 +276,218 @@ export async function askQuestion(
     throw new Error("You are not a member of this project");
   }
 
+  let thread =
+    params.threadId
+      ? await db.questionThread.findFirst({
+          where: {
+            id: params.threadId,
+            projectId: params.projectId,
+          },
+          include: {
+            questions: {
+              orderBy: { turnIndex: "asc" },
+              take: MAX_HISTORY_TURNS,
+            },
+          },
+        })
+      : null;
+
+  if (params.threadId && !thread) {
+    throw new Error("Thread not found");
+  }
+
+  const branch =
+    thread?.branch ??
+    (await getProjectBranch(params.projectId, params.branch)) ??
+    "main";
+
+  const priorTurns = thread?.questions ?? [];
+  const turnIndex = priorTurns.length;
+
+  if (!thread) {
+    thread = await db.questionThread.create({
+      data: {
+        title: question.slice(0, 120),
+        branch,
+        projectId: params.projectId,
+        userId,
+      },
+      include: {
+        questions: {
+          orderBy: { turnIndex: "asc" },
+          take: MAX_HISTORY_TURNS,
+        },
+      },
+    });
+  }
+
+  let spent = 0;
+  try {
+    await spendCredits({
+      userId,
+      amount: CREDIT_COSTS.QA,
+      reason: "QA",
+      projectId: params.projectId,
+      referenceId: thread.id,
+    });
+    spent = CREDIT_COSTS.QA;
+  } catch (error) {
+    if (error instanceof InsufficientCreditsError) {
+      throw error;
+    }
+    throw error;
+  }
+
   const stream = createStreamableValue<string>("");
 
-  const queryVector = await generateEmbeddings(question);
-  const vectorQuery = `[${queryVector.join(",")}]`;
-
-  let result = await searchSimilarFiles(
-    projectId,
+  const searchText = buildSearchQuery(
     question,
-    vectorQuery,
-    branch,
+    priorTurns.map((t) => t.question),
   );
 
-  // Existing rows often have NULL vectors from the broken write path — repair once
-  if (!result.length) {
-    const filled = await backfillNullEmbeddings(projectId);
-    if (filled > 0) {
-      result = await searchSimilarFiles(
-        projectId,
-        question,
-        vectorQuery,
-        branch,
-      );
+  let result: SourceMatch[] = [];
+
+  try {
+    const queryVector = await generateEmbeddings(searchText);
+    const vectorQuery = `[${queryVector.join(",")}]`;
+
+    result = await searchSimilarFiles(
+      params.projectId,
+      searchText,
+      vectorQuery,
+      branch,
+    );
+
+    if (!result.length) {
+      const filled = await backfillNullEmbeddings(params.projectId);
+      if (filled > 0) {
+        result = await searchSimilarFiles(
+          params.projectId,
+          searchText,
+          vectorQuery,
+          branch,
+        );
+      }
     }
+
+    const pinnedNames: string[] = [];
+    for (const turn of priorTurns.slice(-2)) {
+      const refs = turn.fileReference;
+      if (!Array.isArray(refs)) continue;
+      for (const ref of refs) {
+        if (
+          ref &&
+          typeof ref === "object" &&
+          "filename" in ref &&
+          typeof (ref as { filename: unknown }).filename === "string"
+        ) {
+          pinnedNames.push((ref as { filename: string }).filename);
+        }
+      }
+    }
+
+    const pinned = await loadPinnedFiles(
+      params.projectId,
+      branch,
+      [...new Set(pinnedNames)].slice(0, 6),
+    );
+    result = mergeUnique(pinned, result, 12);
+  } catch (error) {
+    if (spent > 0) {
+      await refundCredits({
+        userId,
+        amount: spent,
+        projectId: params.projectId,
+        referenceId: thread.id,
+      }).catch(() => undefined);
+    }
+    throw error;
   }
 
   let context = "";
   for (const doc of result) {
-    context += `source: ${doc.filename}\ncode content: ${doc.sourcecode}\nsummary of file: ${doc.summary}\n\n`;
+    context += `source: ${doc.filename}\ncode content: ${truncateSource(doc.sourcecode)}\nsummary of file: ${doc.summary}\n\n`;
   }
 
   if (!context.trim()) {
     console.warn(
-      `askQuestion: no embeddings found for project ${projectId}. Re-index the repo.`,
+      `askQuestion: no embeddings found for project ${params.projectId}. Re-index the repo.`,
     );
   }
 
+  const historyMessages: ModelMessage[] = [];
+  for (const turn of priorTurns) {
+    historyMessages.push({ role: "user", content: turn.question });
+    historyMessages.push({ role: "assistant", content: turn.answer });
+  }
+  historyMessages.push({ role: "user", content: question });
+
+  const fileRefsForSave = result.map((r) => ({
+    filename: r.filename,
+    sourceCode: truncateSource(r.sourcecode),
+    summary: r.summary,
+  }));
+
+  const threadId = thread.id;
+
   (async () => {
-    const { textStream } = streamText({
-      model: google("gemini-3.1-flash-lite-preview"),
-      prompt: `You are a ai code assistant who answers questions about the codebase. Your target audience is a technical intern who is looking to understand the codebase.
-AI assistant is a brand new, powerful, human-like artificial intelligence.
-The traits of AI include expert knowledge, helpfulness, cleverness, and articulateness.
-AI is a well-behaved and well-mannered individual.
-AI is always friendly, kind, and inspiring, and he is eager to provide vivid and thoughtful responses to the user.
-AI has the sum of all knowledge in their brain, and is able to accurately answer nearly any question about any topic in conversation.
-If the question is asking about code or a specific file, AI will provide the detailed answer, giving step by step instructions.
+    let fullAnswer = "";
+    try {
+      const { textStream } = streamText({
+        model: google("gemini-3.1-flash-lite-preview"),
+        system: `You are an AI code assistant who answers questions about the codebase. Your target audience is a technical intern who is looking to understand the codebase.
+Be friendly, precise, and cite filenames from the context when relevant.
+If the context does not provide the answer and conversation history also does not, say you don't know.
+You may use prior conversation turns to resolve follow-ups like "where is that called?".
 START CONTEXT BLOCK
 ${context}
-END OF CONTEXT BLOCK
+END OF CONTEXT BLOCK`,
+        messages: historyMessages,
+      });
 
-START QUESTION
-${question}
-END OF QUESTION
-AI assistant will take into account any CONTEXT BLOCK that is provided in a conversation.
-If the context does not provide the answer to question, the AI assistant will say, "I'm sorry, but I don't know the answer to that question".
-AI assistant will not apologize for previous responses, but instead will indicated new information was gained.
-AI assistant will not invent anything that is not drawn directly from the context.
-`,
-    });
+      for await (const delta of textStream) {
+        fullAnswer += delta;
+        stream.update(delta);
+      }
 
-    for await (const delta of textStream) {
-      stream.update(delta);
+      await db.question.create({
+        data: {
+          question,
+          answer: fullAnswer,
+          fileReference: fileRefsForSave,
+          projectId: params.projectId,
+          userId,
+          threadId,
+          turnIndex,
+          branch,
+        },
+      });
+
+      await db.questionThread.update({
+        where: { id: threadId },
+        data: { updatedAt: new Date() },
+      });
+
+      stream.done();
+    } catch (error) {
+      console.error("askQuestion stream failed:", error);
+      if (spent > 0 && !fullAnswer.trim()) {
+        await refundCredits({
+          userId,
+          amount: spent,
+          projectId: params.projectId,
+          referenceId: threadId,
+        }).catch(() => undefined);
+      }
+      stream.error(error);
     }
-
-    stream.done();
-  })().catch((error) => {
-    console.error("askQuestion stream failed:", error);
-    stream.error(error);
-  });
+  })();
 
   return {
     output: stream.value,
     fileReferences: result,
+    threadId,
+    turnIndex,
+    branch,
   };
 }

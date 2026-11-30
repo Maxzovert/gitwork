@@ -42,16 +42,15 @@ function RiskBadge({ level }: { level: "low" | "medium" | "high" }) {
 
 export default function PullRequestDigestsPage() {
   const { project, projectId } = useProjects();
-  const [requested, setRequested] = useState(false);
   const [postingPr, setPostingPr] = useState<number | null>(null);
+  const utils = api.useUtils();
 
-  const digestQuery = api.project.getPullRequestDigest.useQuery(
-    { projectId: projectId ?? "" },
-    {
-      enabled: requested && Boolean(projectId),
-      retry: false,
+  const digestMutation = api.project.getPullRequestDigest.useMutation({
+    onSuccess: () => {
+      void utils.settings.getCredits.invalidate();
     },
-  );
+    onError: (err) => toast.error(err.message || "Failed to generate digest"),
+  });
 
   const postComment = api.project.postPullRequestDigestComment.useMutation({
     onSuccess: (data, variables) => {
@@ -69,9 +68,14 @@ export default function PullRequestDigestsPage() {
 
   const generateDigest = () => {
     if (!projectId) return;
-    setRequested(true);
-    void digestQuery.refetch();
+    digestMutation.mutate({ projectId });
   };
+
+  const digestData = digestMutation.data;
+  const isFetching = digestMutation.isPending;
+  const isError = digestMutation.isError;
+  const errorMessage = digestMutation.error?.message;
+  const hasRequested = digestMutation.isSuccess || isFetching || isError;
 
   const branch = project?.activeBranch ?? project?.defaultBranch ?? "HEAD";
   let repoCleaned: string | null = null;
@@ -92,13 +96,13 @@ export default function PullRequestDigestsPage() {
           <Button
             type="button"
             onClick={generateDigest}
-            disabled={!projectId || digestQuery.isFetching}
+            disabled={!projectId || isFetching}
             className="gap-2"
           >
             <RefreshCw
-              className={cn("size-4", digestQuery.isFetching && "animate-spin")}
+              className={cn("size-4", isFetching && "animate-spin")}
             />
-            {requested ? "Refresh digest" : "Generate digest"}
+            {hasRequested && digestData ? "Refresh digest" : "Generate digest"}
           </Button>
         }
       />
@@ -109,41 +113,41 @@ export default function PullRequestDigestsPage() {
           title="Select a project"
           description="Choose a project from Projects to generate a PR digest."
         />
-      ) : !requested ? (
+      ) : !hasRequested ? (
         <EmptyState
           icon={GitPullRequestArrow}
           title="Generate a PR digest"
-          description="Pull live open PRs from GitHub and get risk-aware review summaries."
+          description="Pull live open PRs from GitHub and get risk-aware review summaries (5 credits)."
           action={
             <Button type="button" onClick={generateDigest}>
               Generate digest
             </Button>
           }
         />
-      ) : digestQuery.isLoading ? (
+      ) : isFetching ? (
         <div className="space-y-4">
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-48 w-full rounded-xl" />
         </div>
-      ) : digestQuery.isError ? (
+      ) : isError ? (
         <EmptyState
           icon={AlertTriangle}
           title="Could not generate digest"
-          description={digestQuery.error.message}
+          description={errorMessage}
           action={
             <Button type="button" variant="outline" onClick={generateDigest}>
               Try again
             </Button>
           }
         />
-      ) : digestQuery.data ? (
+      ) : digestData ? (
         <>
           <section className="rounded-xl border border-[#d1cdc7] bg-white p-5">
             <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
               Executive summary
             </h3>
             <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#141413]">
-              {digestQuery.data.executiveSummary}
+              {digestData.executiveSummary}
             </p>
           </section>
 
@@ -153,7 +157,7 @@ export default function PullRequestDigestsPage() {
                 Opened
               </p>
               <p className="mt-2 font-display text-3xl tracking-[-0.02em] text-[#141413]">
-                {digestQuery.data.changedSinceLastWeek.opened}
+                {digestData.changedSinceLastWeek.opened}
               </p>
               <p className="mt-1 text-sm text-[#696969]">
                 PRs opened in the last 7 days
@@ -164,7 +168,7 @@ export default function PullRequestDigestsPage() {
                 Merged
               </p>
               <p className="mt-2 font-display text-3xl tracking-[-0.02em] text-[#141413]">
-                {digestQuery.data.changedSinceLastWeek.merged}
+                {digestData.changedSinceLastWeek.merged}
               </p>
               <p className="mt-1 text-sm text-[#696969]">
                 PRs merged in the last 7 days
@@ -175,7 +179,7 @@ export default function PullRequestDigestsPage() {
                 Active
               </p>
               <p className="mt-2 font-display text-3xl tracking-[-0.02em] text-[#141413]">
-                {digestQuery.data.changedSinceLastWeek.active}
+                {digestData.changedSinceLastWeek.active}
               </p>
               <p className="mt-1 text-sm text-[#696969]">
                 PRs updated in the last 7 days
@@ -188,9 +192,9 @@ export default function PullRequestDigestsPage() {
               <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
                 Open pull requests
               </h3>
-              {digestQuery.data.openPullRequests.length ? (
+              {digestData.openPullRequests.length ? (
                 <div className="mt-4 space-y-4">
-                  {digestQuery.data.openPullRequests.map((pr) => (
+                  {digestData.openPullRequests.map((pr) => (
                     <article
                       key={pr.number}
                       className="rounded-xl border border-[#d1cdc7] bg-[#fcfbfa] p-4"
@@ -325,9 +329,9 @@ export default function PullRequestDigestsPage() {
                 <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
                   Risk highlights
                 </h3>
-                {digestQuery.data.riskHighlights.length ? (
+                {digestData.riskHighlights.length ? (
                   <div className="mt-4 space-y-3">
-                    {digestQuery.data.riskHighlights.map((item) => (
+                    {digestData.riskHighlights.map((item) => (
                       <div
                         key={item.prNumber}
                         className="rounded-xl border border-[#d1cdc7] bg-[#fcfbfa] p-4"
@@ -357,9 +361,9 @@ export default function PullRequestDigestsPage() {
                 <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
                   Changed since last week
                 </h3>
-                {digestQuery.data.changedSinceLastWeek.themes.length ? (
+                {digestData.changedSinceLastWeek.themes.length ? (
                   <ul className="mt-4 space-y-2 text-sm text-[#141413]">
-                    {digestQuery.data.changedSinceLastWeek.themes.map(
+                    {digestData.changedSinceLastWeek.themes.map(
                       (theme) => (
                         <li key={theme}>- {theme}</li>
                       ),

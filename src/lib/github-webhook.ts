@@ -147,10 +147,18 @@ export type GithubPushCommit = {
     email?: string;
     username?: string;
   };
+  added?: string[];
+  removed?: string[];
+  modified?: string[];
 };
 
 export type GithubPushPayload = {
   ref: string;
+  before?: string;
+  after?: string;
+  created?: boolean;
+  deleted?: boolean;
+  forced?: boolean;
   repository: {
     html_url: string;
     full_name: string;

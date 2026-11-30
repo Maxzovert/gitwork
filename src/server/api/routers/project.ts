@@ -26,6 +26,11 @@ import {
   createGithubIssueFromChapter,
 } from "@/lib/github-issues";
 import {
+  CREDIT_COSTS,
+  refundCredits,
+  spendCredits,
+} from "@/lib/credits";
+import {
   generateProjectOverview,
   summariseChangelog,
 } from "@/lib/gemini";
@@ -612,21 +617,38 @@ export const projectRouter = createTRPCRouter({
       });
     }),
 
+  /** Mutation so regenerating digests can be credit-metered (not on every page poll). */
   getPullRequestDigest: protectedProcedure
     .input(z.object({ projectId: z.string().min(1) }))
-    .query(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input }) => {
       const membership = await requireProjectMember(
         ctx.db,
         input.projectId,
         ctx.user.userId!,
       );
-      const githubToken = await resolveProjectGithubToken(input.projectId);
 
-      return await buildPullRequestDigest(
-        input.projectId,
-        membership.project.githubUrl,
-        githubToken,
-      );
+      await spendCredits({
+        userId: ctx.user.userId!,
+        amount: CREDIT_COSTS.DIGEST,
+        reason: "DIGEST",
+        projectId: input.projectId,
+      });
+
+      try {
+        const githubToken = await resolveProjectGithubToken(input.projectId);
+        return await buildPullRequestDigest(
+          input.projectId,
+          membership.project.githubUrl,
+          githubToken,
+        );
+      } catch (error) {
+        await refundCredits({
+          userId: ctx.user.userId!,
+          amount: CREDIT_COSTS.DIGEST,
+          projectId: input.projectId,
+        }).catch(() => undefined);
+        throw error;
+      }
     }),
 
   postPullRequestDigestComment: protectedProcedure
@@ -727,66 +749,84 @@ export const projectRouter = createTRPCRouter({
         });
       }
 
-      const recentCommits = await ctx.db.commit.findMany({
-        where: { projectId: project.id },
-        orderBy: { commitDate: "desc" },
-        take: 8,
-        select: { commitMessage: true },
+      await spendCredits({
+        userId: ctx.user.userId!,
+        amount: CREDIT_COSTS.OVERVIEW,
+        reason: "OVERVIEW",
+        projectId: input.projectId,
       });
 
-      const allowed = allowedFilenames({
-        readme: docs.readme,
-        contributing: docs.contributing,
-        setupFile: docs.setupFile,
-        sketchFiles: sketch.files,
-      });
+      try {
+        const recentCommits = await ctx.db.commit.findMany({
+          where: { projectId: project.id },
+          orderBy: { commitDate: "desc" },
+          take: 8,
+          select: { commitMessage: true },
+        });
 
-      const { cleaned } = parseGithubUrl(project.githubUrl);
-      const generated = await generateProjectOverview({
-        repo: cleaned,
-        hasReadme: isUsefulDoc(docs.readme),
-        hasContributing: isUsefulDoc(docs.contributing),
-        readme: docs.readme ?? undefined,
-        contributing: docs.contributing ?? undefined,
-        setupFile: docs.setupFile ?? undefined,
-        folders: sketch.folders.map((folder) => ({
-          name: folder.name,
-          files: folder.files.map((file) => ({
-            filename: file.filename,
-            summary: file.summary,
+        const allowed = allowedFilenames({
+          readme: docs.readme,
+          contributing: docs.contributing,
+          setupFile: docs.setupFile,
+          sketchFiles: sketch.files,
+        });
+
+        const { cleaned } = parseGithubUrl(project.githubUrl);
+        const generated = await generateProjectOverview({
+          repo: cleaned,
+          hasReadme: isUsefulDoc(docs.readme),
+          hasContributing: isUsefulDoc(docs.contributing),
+          readme: docs.readme ?? undefined,
+          contributing: docs.contributing ?? undefined,
+          setupFile: docs.setupFile ?? undefined,
+          folders: sketch.folders.map((folder) => ({
+            name: folder.name,
+            files: folder.files.map((file) => ({
+              filename: file.filename,
+              summary: file.summary,
+            })),
           })),
-        })),
-        recentCommits: recentCommits.map((commit) => commit.commitMessage.split("\n")[0] ?? ""),
-        allowedFiles: [...allowed],
-      });
+          recentCommits: recentCommits.map(
+            (commit) => commit.commitMessage.split("\n")[0] ?? "",
+          ),
+          allowedFiles: [...allowed],
+        });
 
-      const fileReferences = resolveOverviewFileReferences(
-        collectCitedFilenames(generated),
-        allowed,
-        [docs.readme, docs.contributing, docs.setupFile].filter(
-          (doc): doc is NonNullable<typeof doc> => Boolean(doc),
-        ),
-        sketch.files,
-      );
+        const fileReferences = resolveOverviewFileReferences(
+          collectCitedFilenames(generated),
+          allowed,
+          [docs.readme, docs.contributing, docs.setupFile].filter(
+            (doc): doc is NonNullable<typeof doc> => Boolean(doc),
+          ),
+          sketch.files,
+        );
 
-      const overview = { ...generated, fileReferences };
+        const overview = { ...generated, fileReferences };
 
-      await ctx.db.project.update({
-        where: { id: project.id },
-        data: {
+        await ctx.db.project.update({
+          where: { id: project.id },
+          data: {
+            overview,
+            overviewGeneratedAt: new Date(),
+            overviewCommitSha: project.lastIndexedCommitSha,
+          },
+        });
+
+        return {
           overview,
           overviewGeneratedAt: new Date(),
           overviewCommitSha: project.lastIndexedCommitSha,
-        },
-      });
-
-      return {
-        overview,
-        overviewGeneratedAt: new Date(),
-        overviewCommitSha: project.lastIndexedCommitSha,
-        lastIndexedCommitSha: project.lastIndexedCommitSha,
-        stale: false,
-      };
+          lastIndexedCommitSha: project.lastIndexedCommitSha,
+          stale: false,
+        };
+      } catch (error) {
+        await refundCredits({
+          userId: ctx.user.userId!,
+          amount: CREDIT_COSTS.OVERVIEW,
+          projectId: input.projectId,
+        }).catch(() => undefined);
+        throw error;
+      }
     }),
 
   syncCommits: protectedProcedure
@@ -807,11 +847,47 @@ export const projectRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
       const githubToken = await requireUserGithubToken(ctx.user.userId!);
-      return await summarizeProjectCommit(
-        input.projectId,
-        input.commitHash,
-        githubToken,
-      );
+
+      const existing = await ctx.db.commit.findUnique({
+        where: {
+          projectId_commitHash: {
+            projectId: input.projectId,
+            commitHash: input.commitHash,
+          },
+        },
+        select: { summary: true, commitMessage: true },
+      });
+      const { hasAiCommitSummary } = await import("@/lib/github");
+      if (
+        existing &&
+        hasAiCommitSummary(existing.summary, existing.commitMessage)
+      ) {
+        return { summary: existing.summary, cached: true as const };
+      }
+
+      await spendCredits({
+        userId: ctx.user.userId!,
+        amount: CREDIT_COSTS.COMMIT_SUMMARY,
+        reason: "COMMIT_SUMMARY",
+        projectId: input.projectId,
+        referenceId: input.commitHash,
+      });
+
+      try {
+        return await summarizeProjectCommit(
+          input.projectId,
+          input.commitHash,
+          githubToken,
+        );
+      } catch (error) {
+        await refundCredits({
+          userId: ctx.user.userId!,
+          amount: CREDIT_COSTS.COMMIT_SUMMARY,
+          projectId: input.projectId,
+          referenceId: input.commitHash,
+        }).catch(() => undefined);
+        throw error;
+      }
     }),
 
   startIndexing: protectedProcedure
@@ -873,8 +949,74 @@ export const projectRouter = createTRPCRouter({
       });
     }),
 
+  getThreads: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        take: z.number().int().min(1).max(100).optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
+
+      return await ctx.db.questionThread.findMany({
+        where: { projectId: input.projectId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              imageUrl: true,
+              emailAdress: true,
+            },
+          },
+          questions: {
+            orderBy: { turnIndex: "asc" },
+            take: 1,
+            select: { question: true, createdAt: true },
+          },
+          _count: { select: { questions: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+        take: input.take ?? 50,
+      });
+    }),
+
+  getThread: protectedProcedure
+    .input(z.object({ threadId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const thread = await ctx.db.questionThread.findUnique({
+        where: { id: input.threadId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              imageUrl: true,
+              emailAdress: true,
+            },
+          },
+          questions: {
+            orderBy: { turnIndex: "asc" },
+          },
+        },
+      });
+      if (!thread) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Thread not found" });
+      }
+      await requireProjectMember(ctx.db, thread.projectId, ctx.user.userId!);
+      return thread;
+    }),
+
   getQuestions: protectedProcedure
-    .input(z.object({ projectId: z.string() }))
+    .input(
+      z.object({
+        projectId: z.string(),
+        take: z.number().int().min(1).max(100).optional(),
+      }),
+    )
     .query(async ({ ctx, input }) => {
       await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
 
@@ -884,10 +1026,12 @@ export const projectRouter = createTRPCRouter({
         },
         include: {
           user: true,
+          thread: { select: { id: true, title: true, branch: true } },
         },
         orderBy: {
           createdAt: "desc",
         },
+        take: input.take ?? 50,
       });
     }),
 
@@ -1088,22 +1232,38 @@ export const projectRouter = createTRPCRouter({
         project.defaultBranch ||
         "HEAD";
 
-      const draft = await buildChangelogBetweenRefs({
-        token: githubToken ?? "",
-        githubUrl: project.githubUrl,
-        base: input.baseTag,
-        head,
+      await spendCredits({
+        userId: ctx.user.userId!,
+        amount: CREDIT_COSTS.CHANGELOG,
+        reason: "CHANGELOG",
+        projectId: input.projectId,
       });
 
-      const notes = await summariseChangelog({
-        repo: project.githubUrl,
-        base: draft.base,
-        head: draft.head,
-        commits: draft.commits,
-        pulls: draft.pulls,
-      });
+      try {
+        const draft = await buildChangelogBetweenRefs({
+          token: githubToken ?? "",
+          githubUrl: project.githubUrl,
+          base: input.baseTag,
+          head,
+        });
 
-      return { ...draft, notes };
+        const notes = await summariseChangelog({
+          repo: project.githubUrl,
+          base: draft.base,
+          head: draft.head,
+          commits: draft.commits,
+          pulls: draft.pulls,
+        });
+
+        return { ...draft, notes };
+      } catch (error) {
+        await refundCredits({
+          userId: ctx.user.userId!,
+          amount: CREDIT_COSTS.CHANGELOG,
+          projectId: input.projectId,
+        }).catch(() => undefined);
+        throw error;
+      }
     }),
 
   createDraftGithubRelease: protectedProcedure

@@ -50,27 +50,30 @@ function userDisplayName(user: {
 
 const QAPage = () => {
   const { projectId, project } = useProjects();
-  const { data: questions, isLoading } = api.project.getQuestions.useQuery(
-    { projectId: projectId ?? "" },
+  const { data: threads, isLoading } = api.project.getThreads.useQuery(
+    { projectId: projectId ?? "", take: 50 },
     { enabled: Boolean(projectId) },
   );
-  const [questionIndex, setQuestionIndex] = useState(0);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
-  const selectedQuestion = questions?.[questionIndex];
+  const threadQuery = api.project.getThread.useQuery(
+    { threadId: selectedThreadId ?? "" },
+    { enabled: Boolean(selectedThreadId) && open },
+  );
 
   return (
     <div className="space-y-8">
       <PageHeader
         title="Q&A"
-        description="Ask the codebase. Saved answers are shared with everyone on the project."
+        description="Ask the codebase in multi-turn threads. Answers are shared with everyone on the project."
       />
 
       <AskQuestionCard />
 
       <section className="space-y-4">
         <h2 className="font-display text-foreground text-lg font-semibold tracking-tight">
-          Saved questions
+          Threads
         </h2>
 
         <Sheet open={open} onOpenChange={setOpen}>
@@ -80,21 +83,21 @@ const QAPage = () => {
                 <Skeleton key={i} className="h-20 w-full rounded-xl" />
               ))}
             </div>
-          ) : questions?.length ? (
+          ) : threads?.length ? (
             <div className="flex flex-col gap-2">
-              {questions.map((q, index) => (
+              {threads.map((thread) => (
                 <button
-                  key={q.id}
+                  key={thread.id}
                   type="button"
                   onClick={() => {
-                    setQuestionIndex(index);
+                    setSelectedThreadId(thread.id);
                     setOpen(true);
                   }}
                   className="border-border bg-card hover:border-primary/35 group flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-all hover:shadow-md"
                 >
-                  {q.user.imageUrl ? (
+                  {thread.user.imageUrl ? (
                     <Image
-                      src={q.user.imageUrl}
+                      src={thread.user.imageUrl}
                       alt=""
                       className="size-9 rounded-full ring-2 ring-background"
                       height={36}
@@ -106,15 +109,17 @@ const QAPage = () => {
                   <div className="flex min-w-0 flex-col text-left">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-foreground text-sm font-semibold">
-                        {userDisplayName(q.user)}
+                        {userDisplayName(thread.user)}
                       </p>
                       <p className="text-muted-foreground text-xs">
-                        {q.createdAt.toLocaleDateString()} ·{" "}
-                        {q.createdAt.toLocaleTimeString()}
+                        {thread.updatedAt.toLocaleDateString()} ·{" "}
+                        {thread._count.questions} turn
+                        {thread._count.questions === 1 ? "" : "s"} ·{" "}
+                        {thread.branch}
                       </p>
                     </div>
                     <p className="text-muted-foreground group-hover:text-foreground mt-0.5 line-clamp-2 text-sm transition-colors">
-                      {q.question}
+                      {thread.title}
                     </p>
                   </div>
                 </button>
@@ -123,39 +128,44 @@ const QAPage = () => {
           ) : (
             <EmptyState
               icon={MessageSquareText}
-              title="No saved questions yet"
-              description="Ask a question above and save the answer to see it here."
+              title="No threads yet"
+              description="Ask a question above to start a shared thread."
             />
           )}
 
-          {selectedQuestion ? (
+          {selectedThreadId ? (
             <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[82vw]">
               <SheetHeader className="bg-muted/30 shrink-0 border-b px-6 py-5 text-left">
                 <SheetTitle className="font-display text-lg leading-snug font-semibold">
-                  {selectedQuestion.question}
+                  {threadQuery.data?.title ?? "Thread"}
                 </SheetTitle>
               </SheetHeader>
               <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6">
-                <section>
-                  <h3 className="text-muted-foreground mb-2 text-[10px] font-semibold tracking-[0.16em] uppercase">
-                    Answer
-                  </h3>
-                  <div className="bg-card rounded-xl border px-4 py-4">
-                    <MarkdownAnswer content={selectedQuestion.answer} />
-                  </div>
-                </section>
-                <section>
-                  <h3 className="text-muted-foreground mb-2 text-[10px] font-semibold tracking-[0.16em] uppercase">
-                    File references
-                  </h3>
-                  <FileReferences
-                    files={parseFileReferences(selectedQuestion.fileReference)}
-                    githubUrl={project?.githubUrl}
-                    branch={
-                      project?.activeBranch ?? project?.defaultBranch ?? null
-                    }
-                  />
-                </section>
+                {threadQuery.isLoading ? (
+                  <Skeleton className="h-40 w-full rounded-xl" />
+                ) : (
+                  threadQuery.data?.questions.map((turn) => (
+                    <section key={turn.id} className="space-y-3">
+                      <div className="bg-muted/40 rounded-xl border px-4 py-3 text-sm font-medium">
+                        {turn.question}
+                      </div>
+                      <div className="bg-card rounded-xl border px-4 py-4">
+                        <MarkdownAnswer content={turn.answer} />
+                      </div>
+                      <FileReferences
+                        files={parseFileReferences(turn.fileReference)}
+                        githubUrl={project?.githubUrl}
+                        branch={
+                          threadQuery.data.branch ||
+                          turn.branch ||
+                          project?.activeBranch ||
+                          project?.defaultBranch ||
+                          null
+                        }
+                      />
+                    </section>
+                  ))
+                )}
               </div>
             </SheetContent>
           ) : null}
