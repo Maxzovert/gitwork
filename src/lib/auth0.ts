@@ -7,6 +7,7 @@ export { auth0 };
 export type SessionUser = {
   userId: string;
   email?: string | null;
+  emailVerified?: boolean | null;
   name?: string | null;
   picture?: string | null;
   given_name?: string | null;
@@ -46,6 +47,10 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       return {
         userId,
         email: (session.user.email as string | undefined) ?? null,
+        emailVerified:
+          typeof session.user.email_verified === "boolean"
+            ? session.user.email_verified
+            : null,
         name: (session.user.name as string | undefined) ?? null,
         picture: (session.user.picture as string | undefined) ?? null,
         given_name: (session.user.given_name as string | undefined) ?? null,
@@ -64,6 +69,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   return {
     userId: app.userId,
     email: app.email,
+    emailVerified: true,
     name: app.name,
     picture: app.picture,
     given_name: null,

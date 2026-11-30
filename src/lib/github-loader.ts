@@ -9,8 +9,10 @@ import {
   indexCost,
   refundCredits,
   resolveBillingUserId,
+  resolveProjectOwnerPlan,
   spendCredits,
 } from "@/lib/credits";
+import { getPlanEntitlements } from "@/lib/plans";
 import {
   MAX_INCREMENTAL_FILES,
   countChangedPaths,
@@ -24,8 +26,14 @@ import { parseGithubUrl } from "./github-url";
 
 dotenv.config();
 
-export const MAX_FILES_TO_INDEX = 150;
+/** Fallback when plan cannot be resolved. Prefer `maxFilesForProject`. */
+export const MAX_FILES_TO_INDEX = 100;
 const DELAY_BETWEEN_FILES_MS = 500;
+
+async function maxFilesForProject(projectId: string) {
+  const plan = await resolveProjectOwnerPlan(projectId);
+  return getPlanEntitlements(plan).maxFilesPerProject;
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -109,7 +117,7 @@ export function isIndexablePath(path: string) {
 }
 
 /** Prefer real application source; skip configs/docs that pollute RAG. */
-const pickFilesToIndex = (docs: Document[]) => {
+const pickFilesToIndex = (docs: Document[], maxFiles = MAX_FILES_TO_INDEX) => {
   const scored = docs
     .map((doc) => {
       const path = String(doc.metadata.source ?? "");
@@ -131,9 +139,9 @@ const pickFilesToIndex = (docs: Document[]) => {
     .filter(({ score }) => score < 1000)
     .sort((a, b) => a.score - b.score);
 
-  const picked = scored.slice(0, MAX_FILES_TO_INDEX).map((s) => s.doc);
+  const picked = scored.slice(0, maxFiles).map((s) => s.doc);
   console.log(
-    `Selected ${picked.length} source files (from ${docs.length} loaded). Top:`,
+    `Selected ${picked.length}/${maxFiles} source files (from ${docs.length} loaded). Top:`,
     picked.slice(0, 8).map((d) => d.metadata.source),
   );
   return picked;
@@ -579,7 +587,8 @@ export async function runIndexingJob(
       }),
     ]);
 
-    const filesToIndex = pickFilesToIndex(docs);
+    const maxFiles = await maxFilesForProject(projectId);
+    const filesToIndex = pickFilesToIndex(docs, maxFiles);
     const charge = await chargeIndexingCredits({
       projectId,
       fileCount: filesToIndex.length,
@@ -797,10 +806,11 @@ export async function runIncrementalIndexingJob(
       return;
     }
 
-    // Do not grow past the full-index cap for brand-new paths.
+    const maxFiles = await maxFilesForProject(projectId);
+    // Do not grow past the plan file cap for brand-new paths.
     const pathsToFetch = upsertCandidates.filter((path) => {
       if (existingByFilename.has(path)) return true;
-      return existingCount < MAX_FILES_TO_INDEX;
+      return existingCount < maxFiles;
     });
 
     const charge = await chargeIndexingCredits({

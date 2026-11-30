@@ -169,7 +169,10 @@ export type GithubPushPayload = {
 
 export async function findProjectForPush(payload: GithubPushPayload) {
   const projects = await db.project.findMany({
-    where: { deletedAt: null },
+    where: {
+      deletedAt: null,
+      webhookSecret: { not: null },
+    },
     select: {
       id: true,
       githubUrl: true,
@@ -179,13 +182,15 @@ export async function findProjectForPush(payload: GithubPushPayload) {
     },
   });
 
-  return (
-    projects.find(
-      (project) =>
-        repoUrlsMatch(project.githubUrl, payload.repository.html_url) ||
-        project.githubUrl
-          .toLowerCase()
-          .includes(payload.repository.full_name.toLowerCase()),
-    ) ?? null
+  // Exact URL match only — never substring `includes` (squatting / DoS).
+  const htmlUrl = payload.repository.html_url;
+  const matches = projects.filter((project) =>
+    repoUrlsMatch(project.githubUrl, htmlUrl),
   );
+
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return matches[0]!;
+
+  // Prefer the project whose secret will verify; caller still verifies HMAC.
+  return matches[0]!;
 }

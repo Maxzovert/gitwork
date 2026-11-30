@@ -9,15 +9,9 @@ import {
   buildGithubAuthorizeUrl,
   createOauthStateValue,
 } from "@/lib/github-oauth";
+import { safeReturnTo } from "@/lib/safe-return-to";
 
 export const dynamic = "force-dynamic";
-
-function safeReturnTo(value: string | null, fallback: string) {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) {
-    return fallback;
-  }
-  return value;
-}
 
 export async function GET(request: NextRequest) {
   try {

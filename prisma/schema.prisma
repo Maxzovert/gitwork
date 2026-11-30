@@ -44,6 +44,14 @@ enum CreditReason {
     COMMIT_SUMMARY
     GRANT
     REFUND
+    PLAN_ALLOTMENT
+}
+
+/// Product plan — entitlements (files, features, seats) are separate from AI credit balance.
+enum PlanTier {
+    FREE
+    BASIC
+    PRO
 }
 
 model User {
@@ -60,7 +68,12 @@ model User {
     auth0Sub String? @unique
     /// GitHub numeric user id when linked via direct OAuth (login or connect).
     githubUserId String? @unique
-    credits     Int    @default(150)
+
+    /// Spendable AI capacity pool (not a question counter).
+    credits Int @default(10000)
+    plan    PlanTier @default(FREE)
+    /// End of current credit period for BASIC/PRO. Null = lifetime (FREE).
+    creditPeriodEndsAt DateTime?
 
     userToProjects     userToProject[]
     questionsAsked     Question[]

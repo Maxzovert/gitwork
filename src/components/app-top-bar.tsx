@@ -21,9 +21,6 @@ export function AppTopBar() {
   const profile = api.settings.getProfile.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const credits = api.settings.getCredits.useQuery(undefined, {
-    staleTime: 15_000,
-  });
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -170,15 +167,6 @@ export function AppTopBar() {
       </div>
 
       <div className="flex items-center gap-2">
-        <Link
-          href="/settings"
-          className="hidden rounded-lg border border-[#d1cdc7] bg-white px-2.5 py-1 text-xs font-medium text-[#141413] sm:inline-flex"
-          title="Credits balance"
-        >
-          {typeof credits.data?.balance === "number"
-            ? `${credits.data.balance} credits`
-            : "Credits"}
-        </Link>
         {user?.picture ? (
           <Image
             src={user.picture}

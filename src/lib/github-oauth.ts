@@ -112,32 +112,36 @@ export async function fetchGithubProfile(
     avatar_url: string | null;
   };
 
-  let email = user.email?.trim() || null;
-  if (!email) {
-    const emailsRes = await fetch(`${GITHUB_API}/user/emails`, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${accessToken}`,
-        "User-Agent": "gitwork",
-      },
-    });
-    if (emailsRes.ok) {
-      const emails = (await emailsRes.json()) as Array<{
-        email: string;
-        primary: boolean;
-        verified: boolean;
-      }>;
-      const primary =
-        emails.find((e) => e.primary && e.verified) ||
-        emails.find((e) => e.verified) ||
-        emails[0];
-      email = primary?.email?.trim() || null;
-    }
+  // Only verified emails may be used for account linking (prevents takeover).
+  let email: string | null = null;
+  const emailsRes = await fetch(`${GITHUB_API}/user/emails`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${accessToken}`,
+      "User-Agent": "gitwork",
+    },
+  });
+  if (emailsRes.ok) {
+    const emails = (await emailsRes.json()) as Array<{
+      email: string;
+      primary: boolean;
+      verified: boolean;
+    }>;
+    const verified =
+      emails.find((e) => e.primary && e.verified) ||
+      emails.find((e) => e.verified);
+    email = verified?.email?.trim() || null;
+  }
+
+  // Public profile email is only accepted when it matches a verified address
+  // from /user/emails (already preferred above). Never use unverified emails[0].
+  if (!email && user.email?.trim() && emailsRes.ok) {
+    // Already handled: no verified email in list.
   }
 
   if (!email) {
     throw new Error(
-      "GitHub account has no usable email. Make an email public or grant user:email.",
+      "GitHub account has no verified email. Verify an email on GitHub and grant user:email.",
     );
   }
 

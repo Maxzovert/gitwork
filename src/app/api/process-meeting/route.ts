@@ -1,20 +1,37 @@
 import { processMeeting } from "@/lib/assembly";
 import { getSessionUser } from "@/lib/auth0";
 import {
-  CREDIT_COSTS,
+  AI_CREDIT_COSTS,
   InsufficientCreditsError,
   refundCredits,
   spendCredits,
 } from "@/lib/credits";
+import { PlanForbiddenError, getPlanEntitlements, planAllows } from "@/lib/plans";
 import { db } from "@/server/db";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 const bodyParser = z.object({
-  meetingUrl: z.string(),
-  projectId: z.string(),
-  meetingId: z.string(),
+  meetingUrl: z.string().url().optional(),
+  projectId: z.string().min(1),
+  meetingId: z.string().min(1),
 });
+
+function isAllowedMeetingUrl(url: string) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const cloud = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
+    if (cloud && host.endsWith("res.cloudinary.com")) {
+      return parsed.pathname.includes(`/${cloud}/`);
+    }
+    // Allow Cloudinary without cloud name configured (dev), still https-only.
+    return host.endsWith("res.cloudinary.com") || host.endsWith("cloudinary.com");
+  } catch {
+    return false;
+  }
+}
 
 export const maxDuration = 300; //5 mins
 export async function POST(req: NextRequest) {
@@ -26,7 +43,7 @@ export async function POST(req: NextRequest) {
   }
   try {
     const body = await req.json();
-    const { meetingUrl, meetingId, projectId } = bodyParser.parse(body);
+    const { meetingId, projectId } = bodyParser.parse(body);
 
     const membership = await db.userToProject.findFirst({
       where: {
@@ -46,9 +63,36 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
     }
 
+    if (meeting.status === "COMPLETED") {
+      return NextResponse.json(
+        { error: "Meeting already processed" },
+        { status: 409 },
+      );
+    }
+
+    const actor = await db.user.findUnique({
+      where: { id: userId },
+      select: { plan: true },
+    });
+    if (!planAllows(getPlanEntitlements(actor?.plan).meetings)) {
+      return NextResponse.json(
+        { error: new PlanForbiddenError("Meetings", "Pro").message },
+        { status: 403 },
+      );
+    }
+
+    // Always use the stored URL — never trust client-supplied meetingUrl for SSRF.
+    const meetingUrl = meeting.meetingUrl;
+    if (!isAllowedMeetingUrl(meetingUrl)) {
+      return NextResponse.json(
+        { error: "Invalid meeting media URL" },
+        { status: 400 },
+      );
+    }
+
     await spendCredits({
       userId,
-      amount: CREDIT_COSTS.MEETING,
+      amount: AI_CREDIT_COSTS.MEETING,
       reason: "MEETING",
       projectId,
       referenceId: meetingId,
@@ -77,7 +121,7 @@ export async function POST(req: NextRequest) {
     } catch (error) {
       await refundCredits({
         userId,
-        amount: CREDIT_COSTS.MEETING,
+        amount: AI_CREDIT_COSTS.MEETING,
         projectId,
         referenceId: meetingId,
       }).catch(() => undefined);

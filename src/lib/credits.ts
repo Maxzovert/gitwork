@@ -1,20 +1,25 @@
-import type { CreditReason } from "@prisma/client";
+import type { CreditReason, PlanTier } from "@prisma/client";
 
+import {
+  AI_CREDIT_COSTS,
+  getPlanEntitlements,
+  indexCost,
+  overviewCostForDepth,
+  qaCostForDepth,
+} from "@/lib/plans";
 import { db } from "@/server/db";
 
+/** @deprecated Prefer AI_CREDIT_COSTS / helpers from `@/lib/plans`. Kept for call-site aliases. */
 export const CREDIT_COSTS = {
-  QA: 1,
-  OVERVIEW: 5,
-  MEETING: 10,
-  CHANGELOG: 3,
-  COMMIT_SUMMARY: 1,
-  DIGEST: 5,
+  QA: AI_CREDIT_COSTS.QA_FULL,
+  OVERVIEW: AI_CREDIT_COSTS.OVERVIEW_FULL,
+  MEETING: AI_CREDIT_COSTS.MEETING,
+  CHANGELOG: AI_CREDIT_COSTS.CHANGELOG,
+  COMMIT_SUMMARY: AI_CREDIT_COSTS.COMMIT_SUMMARY,
+  DIGEST: AI_CREDIT_COSTS.DIGEST,
 } as const;
 
-export function indexCost(fileCount: number) {
-  if (fileCount <= 0) return 0;
-  return Math.ceil(fileCount / 5);
-}
+export { indexCost, qaCostForDepth, overviewCostForDepth, AI_CREDIT_COSTS };
 
 export class InsufficientCreditsError extends Error {
   constructor(
@@ -22,18 +27,111 @@ export class InsufficientCreditsError extends Error {
     public readonly balance: number,
   ) {
     super(
-      `Out of credits. This action needs ${required} credit${required === 1 ? "" : "s"}; you have ${balance}.`,
+      `Out of AI credits. This action needs ${required.toLocaleString()} credit${required === 1 ? "" : "s"}; you have ${balance.toLocaleString()}. Saved projects and past answers are kept — top up or wait for your plan refresh.`,
     );
     this.name = "InsufficientCreditsError";
   }
 }
 
 export async function getBalance(userId: string) {
+  await ensureCreditPeriod(userId);
   const user = await db.user.findUnique({
     where: { id: userId },
     select: { credits: true },
   });
   return user?.credits ?? 0;
+}
+
+/**
+ * Refresh BASIC/PRO allotments when the 30-day period ends.
+ * FREE is lifetime — never auto-wipe balance (zero credits only blocks new AI work).
+ */
+export async function ensureCreditPeriod(userId: string) {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      plan: true,
+      credits: true,
+      creditPeriodEndsAt: true,
+    },
+  });
+  if (!user) return null;
+
+  const entitlements = getPlanEntitlements(user.plan);
+
+  // One-time migration from legacy default (150) → Free lifetime pool.
+  if (user.plan === "FREE" && user.credits === 150) {
+    await db.user.update({
+      where: { id: userId },
+      data: { credits: entitlements.credits.amount },
+    });
+    return { ...user, credits: entitlements.credits.amount };
+  }
+
+  if (entitlements.credits.mode !== "period") {
+    return user;
+  }
+
+  const days = entitlements.credits.days ?? 30;
+  const now = new Date();
+  const ended =
+    !user.creditPeriodEndsAt || user.creditPeriodEndsAt.getTime() <= now.getTime();
+
+  if (!ended) return user;
+
+  const periodEnd = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+  const allotment = entitlements.credits.amount;
+
+  const updated = await db.$transaction(async (tx) => {
+    const row = await tx.user.update({
+      where: { id: userId },
+      data: {
+        credits: allotment,
+        creditPeriodEndsAt: periodEnd,
+      },
+      select: {
+        id: true,
+        plan: true,
+        credits: true,
+        creditPeriodEndsAt: true,
+      },
+    });
+
+    await tx.creditTransaction.create({
+      data: {
+        userId,
+        amount: allotment,
+        balanceAfter: row.credits,
+        reason: "PLAN_ALLOTMENT",
+        referenceId: `period:${periodEnd.toISOString()}`,
+      },
+    });
+
+    return row;
+  });
+
+  return updated;
+}
+
+export async function getUserBilling(userId: string) {
+  const refreshed = await ensureCreditPeriod(userId);
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: {
+      credits: true,
+      plan: true,
+      creditPeriodEndsAt: true,
+    },
+  });
+  const plan = user?.plan ?? refreshed?.plan ?? "FREE";
+  const entitlements = getPlanEntitlements(plan);
+  return {
+    balance: user?.credits ?? 0,
+    plan,
+    creditPeriodEndsAt: user?.creditPeriodEndsAt ?? null,
+    entitlements,
+  };
 }
 
 /** Prefer the acting user; fall back to the project owner (webhook jobs). */
@@ -51,6 +149,19 @@ export async function resolveBillingUserId(
   return owner?.userId ?? null;
 }
 
+export async function resolveProjectOwnerPlan(
+  projectId: string,
+): Promise<PlanTier> {
+  const ownerId = await resolveBillingUserId(projectId, null);
+  if (!ownerId) return "FREE";
+  await ensureCreditPeriod(ownerId);
+  const owner = await db.user.findUnique({
+    where: { id: ownerId },
+    select: { plan: true },
+  });
+  return owner?.plan ?? "FREE";
+}
+
 export async function spendCredits(params: {
   userId: string;
   amount: number;
@@ -58,13 +169,15 @@ export async function spendCredits(params: {
   projectId?: string | null;
   referenceId?: string | null;
 }) {
+  await ensureCreditPeriod(params.userId);
+
   const amount = Math.max(0, Math.floor(params.amount));
   if (amount === 0) {
     const balance = await getBalance(params.userId);
     return { balance, spent: 0 };
   }
 
-return await db.$transaction(async (tx) => {
+  return await db.$transaction(async (tx) => {
     const updated = await tx.user.updateMany({
       where: { id: params.userId, credits: { gte: amount } },
       data: { credits: { decrement: amount } },
@@ -133,9 +246,123 @@ export async function refundCredits(params: {
   });
 }
 
+/** Idempotent grant (Stripe top-up or plan purchase). */
+export async function grantCredits(params: {
+  userId: string;
+  amount: number;
+  referenceId?: string | null;
+  reason?: "GRANT" | "PLAN_ALLOTMENT";
+}) {
+  const amount = Math.max(0, Math.floor(params.amount));
+  if (amount === 0) return { balance: await getBalance(params.userId), granted: 0 };
+
+  if (params.referenceId) {
+    const existing = await db.creditTransaction.findFirst({
+      where: {
+        userId: params.userId,
+        reason: { in: ["GRANT", "PLAN_ALLOTMENT"] },
+        referenceId: params.referenceId,
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      return { balance: await getBalance(params.userId), granted: 0 };
+    }
+  }
+
+  return await db.$transaction(async (tx) => {
+    if (params.referenceId) {
+      const existing = await tx.creditTransaction.findFirst({
+        where: {
+          userId: params.userId,
+          reason: { in: ["GRANT", "PLAN_ALLOTMENT"] },
+          referenceId: params.referenceId,
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        const user = await tx.user.findUniqueOrThrow({
+          where: { id: params.userId },
+          select: { credits: true },
+        });
+        return { balance: user.credits, granted: 0 };
+      }
+    }
+
+    await tx.user.update({
+      where: { id: params.userId },
+      data: { credits: { increment: amount } },
+    });
+
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: params.userId },
+      select: { credits: true },
+    });
+
+    await tx.creditTransaction.create({
+      data: {
+        userId: params.userId,
+        amount,
+        balanceAfter: user.credits,
+        reason: params.reason ?? "GRANT",
+        referenceId: params.referenceId ?? null,
+      },
+    });
+
+    return { balance: user.credits, granted: amount };
+  });
+}
+
+/** Apply a paid plan: set tier + period + allotment (does not delete projects/history). */
+export async function applyPlanPurchase(params: {
+  userId: string;
+  plan: Exclude<PlanTier, "FREE">;
+  referenceId: string;
+}) {
+  const entitlements = getPlanEntitlements(params.plan);
+  const days = entitlements.credits.days ?? 30;
+  const periodEnd = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  const allotment = entitlements.credits.amount;
+
+  const existing = await db.creditTransaction.findFirst({
+    where: {
+      userId: params.userId,
+      referenceId: params.referenceId,
+    },
+    select: { id: true },
+  });
+  if (existing) {
+    return getUserBilling(params.userId);
+  }
+
+  await db.$transaction(async (tx) => {
+    const row = await tx.user.update({
+      where: { id: params.userId },
+      data: {
+        plan: params.plan,
+        credits: allotment,
+        creditPeriodEndsAt: periodEnd,
+      },
+      select: { credits: true },
+    });
+
+    await tx.creditTransaction.create({
+      data: {
+        userId: params.userId,
+        amount: allotment,
+        balanceAfter: row.credits,
+        reason: "PLAN_ALLOTMENT",
+        referenceId: params.referenceId,
+      },
+    });
+  });
+
+  return getUserBilling(params.userId);
+}
+
 export function isOutOfCreditsError(error: unknown) {
   return (
     error instanceof InsufficientCreditsError ||
-    (error instanceof Error && error.message.startsWith("Out of credits"))
+    (error instanceof Error && error.message.startsWith("Out of AI credits"))
   );
 }

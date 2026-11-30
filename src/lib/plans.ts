@@ -1,0 +1,154 @@
+import type { PlanTier } from "@prisma/client";
+
+export type QaDepth = "basic" | "full" | "deep";
+export type OverviewDepth = "basic" | "full" | "advanced";
+export type FeatureAccess = false | "limited" | true;
+
+export type PlanEntitlements = {
+  id: PlanTier;
+  label: string;
+  /** AI credit allotment */
+  credits: {
+    amount: number;
+    /** lifetime = never auto-reset; period = refresh every `days` */
+    mode: "lifetime" | "period";
+    days?: number;
+  };
+  maxFilesPerProject: number;
+  maxCommitsShown: number;
+  seats: number;
+  qa: QaDepth;
+  fileReferences: boolean;
+  codeSnippets: boolean;
+  overview: OverviewDepth;
+  prDigest: FeatureAccess;
+  meetings: FeatureAccess;
+  architecture: FeatureAccess;
+  crossProject: boolean;
+  generalChat: boolean;
+  codebaseQa: boolean;
+};
+
+/**
+ * Plan entitlements vs AI credits are separate.
+ * Projects are unlimited on every plan — gates are files, features, seats, and credits.
+ * Credit amounts are a beta hypothesis; tune after measuring real API cost.
+ */
+export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
+  FREE: {
+    id: "FREE",
+    label: "Free",
+    credits: { amount: 10_000, mode: "lifetime" },
+    maxFilesPerProject: 100,
+    maxCommitsShown: 10,
+    seats: 1,
+    qa: "basic",
+    fileReferences: false,
+    codeSnippets: false,
+    overview: "basic",
+    prDigest: false,
+    meetings: false,
+    architecture: false,
+    crossProject: false,
+    generalChat: true,
+    codebaseQa: true,
+  },
+  BASIC: {
+    id: "BASIC",
+    label: "Pro",
+    credits: { amount: 50_000, mode: "period", days: 30 },
+    maxFilesPerProject: 500,
+    maxCommitsShown: 30,
+    seats: 1,
+    qa: "full",
+    fileReferences: true,
+    codeSnippets: true,
+    overview: "full",
+    prDigest: "limited",
+    meetings: "limited",
+    architecture: "limited",
+    crossProject: false,
+    generalChat: true,
+    codebaseQa: true,
+  },
+  PRO: {
+    id: "PRO",
+    label: "Plus",
+    credits: { amount: 150_000, mode: "period", days: 30 },
+    maxFilesPerProject: 2_000,
+    maxCommitsShown: 100,
+    seats: 5,
+    qa: "deep",
+    fileReferences: true,
+    codeSnippets: true,
+    overview: "advanced",
+    prDigest: true,
+    meetings: true,
+    architecture: true,
+    crossProject: true,
+    generalChat: true,
+    codebaseQa: true,
+  },
+};
+
+export function getPlanEntitlements(plan: PlanTier | null | undefined) {
+  return PLAN_ENTITLEMENTS[plan ?? "FREE"];
+}
+
+export function planAllows(
+  access: FeatureAccess,
+  options?: { limitedOk?: boolean },
+) {
+  if (access === true) return true;
+  if (access === "limited" && options?.limitedOk !== false) return true;
+  return false;
+}
+
+/** AI credit costs — capacity units, not 1-credit-per-question. */
+export const AI_CREDIT_COSTS = {
+  /** Short Free-tier Q&A (small context) */
+  QA_BASIC: 80,
+  /** Full Q&A with file refs */
+  QA_FULL: 220,
+  /** Deep multi-file Pro Q&A */
+  QA_DEEP: 450,
+  /** Per indexed file (summary + embed) */
+  INDEX_PER_FILE: 25,
+  OVERVIEW_BASIC: 400,
+  OVERVIEW_FULL: 900,
+  OVERVIEW_ADVANCED: 1_400,
+  MEETING: 2_500,
+  DIGEST: 1_200,
+  DIGEST_LIMITED: 600,
+  CHANGELOG: 800,
+  COMMIT_SUMMARY: 120,
+} as const;
+
+export function qaCostForDepth(depth: QaDepth) {
+  if (depth === "deep") return AI_CREDIT_COSTS.QA_DEEP;
+  if (depth === "full") return AI_CREDIT_COSTS.QA_FULL;
+  return AI_CREDIT_COSTS.QA_BASIC;
+}
+
+export function overviewCostForDepth(depth: OverviewDepth) {
+  if (depth === "advanced") return AI_CREDIT_COSTS.OVERVIEW_ADVANCED;
+  if (depth === "full") return AI_CREDIT_COSTS.OVERVIEW_FULL;
+  return AI_CREDIT_COSTS.OVERVIEW_BASIC;
+}
+
+export function indexCost(fileCount: number) {
+  if (fileCount <= 0) return 0;
+  return fileCount * AI_CREDIT_COSTS.INDEX_PER_FILE;
+}
+
+export class PlanForbiddenError extends Error {
+  constructor(
+    public readonly feature: string,
+    public readonly requiredPlan: string,
+  ) {
+    super(
+      `${feature} requires the ${requiredPlan} plan or higher. Upgrade in Settings.`,
+    );
+    this.name = "PlanForbiddenError";
+  }
+}

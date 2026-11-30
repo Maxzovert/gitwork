@@ -4,16 +4,19 @@ import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Bell,
+  Coins,
   KeyRound,
   Loader2,
   Plus,
   Trash2,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
 import { api } from "@/trpc/react";
 import { Button } from "@/components/ui/button";
+import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
+import { PlanComparisonTable } from "@/components/plan-comparison-table";
 import { DeleteProjectDialog } from "@/components/delete-project-dialog";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
@@ -110,6 +113,7 @@ function Toggle({
 
 export default function SettingsPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const utils = api.useUtils();
   const { project, projects, projectId, setProjectId } = useProjects();
   const { data: settings, isLoading: settingsLoading } =
@@ -134,6 +138,20 @@ export default function SettingsPage() {
   const [tokenProvider, setTokenProvider] = useState("GITHUB");
   const [tokenValue, setTokenValue] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [buyOpen, setBuyOpen] = useState(false);
+
+  useEffect(() => {
+    const creditsParam = searchParams.get("credits");
+    if (creditsParam === "success") {
+      toast.success("Payment received — plan and credits update in a moment");
+      void utils.settings.getCredits.invalidate();
+      void utils.settings.getProfile.invalidate();
+      router.replace("/settings");
+    } else if (creditsParam === "cancelled") {
+      toast.message("Checkout cancelled");
+      router.replace("/settings");
+    }
+  }, [searchParams, router, utils.settings.getCredits, utils.settings.getProfile]);
 
   const isOwner = membership?.role === "OWNER";
 
@@ -201,27 +219,52 @@ export default function SettingsPage() {
         description="Manage credits, notifications, encrypted API tokens, and the active project."
       />
 
-      <section className="space-y-4">
-        <div className="flex items-center gap-2">
-          <KeyRound className="size-4 text-[#696969]" />
-          <h2 className="text-base font-semibold tracking-[-0.02em] text-[#141413]">
-            Credits
-          </h2>
+      <section id="credits" className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Coins className="size-4 text-[#696969]" />
+            <h2 className="text-base font-semibold tracking-[-0.02em] text-[#141413]">
+              Plan & AI credits
+            </h2>
+          </div>
+          <Button type="button" size="sm" onClick={() => setBuyOpen(true)}>
+            Upgrade / top up
+          </Button>
         </div>
         <div className="rounded-2xl border border-[#d1cdc7] bg-white p-4">
           {creditsLoading ? (
             <Skeleton className="h-8 w-40" />
           ) : (
             <>
-              <p className="font-display text-2xl tracking-[-0.03em] text-[#141413]">
-                {credits?.balance ?? 0}{" "}
-                <span className="text-sm font-medium text-[#696969]">
-                  remaining
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <p className="font-display text-2xl tracking-[-0.03em] text-[#141413]">
+                  {(credits?.balance ?? 0).toLocaleString()}{" "}
+                  <span className="text-sm font-medium text-[#696969]">
+                    AI credits
+                  </span>
+                </p>
+                <span className="rounded-md bg-[#141413] px-2 py-0.5 text-xs font-medium text-[#f3f0ee]">
+                  {credits?.entitlements?.label ?? credits?.plan ?? "Free"}
                 </span>
-              </p>
+              </div>
               <p className="mt-1 text-sm text-[#696969]">
-                Q&A 1 · Overview 5 · Meeting 10 · Digest 5 · Changelog 3 ·
-                Index ceil(files/5)
+                {credits?.entitlements?.credits.mode === "period"
+                  ? `Period allotment refreshes every ${credits.entitlements.credits.days ?? 30} days${
+                      credits.creditPeriodEndsAt
+                        ? ` · next ${new Date(credits.creditPeriodEndsAt).toLocaleDateString()}`
+                        : ""
+                    }`
+                  : "Free lifetime pool — top up or upgrade when empty"}
+                {" · "}
+                {(credits?.entitlements?.maxFilesPerProject ?? 100).toLocaleString()}{" "}
+                files/project · {credits?.entitlements?.seats ?? 1} seat
+                {(credits?.entitlements?.seats ?? 1) === 1 ? "" : "s"} · Q&A{" "}
+                {credits?.entitlements?.qa ?? "basic"}
+              </p>
+              <p className="mt-2 text-xs text-[#696969]">
+                Credits meter AI capacity (tokens/model cost), not questions.
+                Zero credits stops new AI work — projects, overviews, and past
+                Q&A stay.
               </p>
               <div className="mt-4 max-h-56 space-y-2 overflow-y-auto">
                 {(credits?.transactions ?? []).length === 0 ? (
@@ -254,6 +297,18 @@ export default function SettingsPage() {
               </div>
             </>
           )}
+        </div>
+
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold tracking-[-0.02em] text-[#141413]">
+            Compare plans
+          </h3>
+          <PlanComparisonTable
+            layout="table"
+            variant="credits"
+            currentPlan={credits?.plan}
+            onSelectPlan={() => setBuyOpen(true)}
+          />
         </div>
       </section>
 
@@ -538,6 +593,8 @@ export default function SettingsPage() {
           />
         </section>
       ) : null}
+
+      <BuyCreditsDialog open={buyOpen} onOpenChange={setBuyOpen} />
     </div>
   );
 }

@@ -48,8 +48,13 @@ export async function requireUserGithubToken(userId: string) {
   const stored = await getStoredGithubPat(db, userId);
   if (stored) return stored;
 
-  if (process.env.GITHUB_TOKEN) {
-    return process.env.GITHUB_TOKEN;
+  // Server GITHUB_TOKEN is a confused-deputy risk in multi-tenant SaaS —
+  // only allow as a local-dev convenience.
+  if (
+    process.env.NODE_ENV !== "production" &&
+    process.env.GITHUB_TOKEN?.trim()
+  ) {
+    return process.env.GITHUB_TOKEN.trim();
   }
 
   throw new TRPCError({

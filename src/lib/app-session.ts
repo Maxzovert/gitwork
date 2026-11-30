@@ -2,6 +2,8 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 
+import { safeReturnTo } from "@/lib/safe-return-to";
+
 export const APP_SESSION_COOKIE = "gitwork_session";
 const APP_OAUTH_STATE_COOKIE = "gitwork_gh_oauth";
 
@@ -30,7 +32,14 @@ function sessionSecretKey() {
       "APP_SESSION_SECRET or AUTH0_SECRET is required for app sessions",
     );
   }
-  return new TextEncoder().encode(raw.padEnd(32, "0").slice(0, 64));
+  if (raw.length < 32) {
+    throw new Error(
+      "APP_SESSION_SECRET (or AUTH0_SECRET) must be at least 32 characters",
+    );
+  }
+  // Prefer a dedicated APP_SESSION_SECRET in production so Auth0 cookie
+  // encryption and app-session JWT signing do not share one key.
+  return new TextEncoder().encode(raw.slice(0, 64));
 }
 
 export async function createAppSessionToken(
@@ -53,7 +62,9 @@ export async function verifyAppSessionToken(
   token: string,
 ): Promise<AppSessionPayload | null> {
   try {
-    const { payload } = await jwtVerify(token, sessionSecretKey());
+    const { payload } = await jwtVerify(token, sessionSecretKey(), {
+      algorithms: ["HS256"],
+    });
     const userId = typeof payload.sub === "string" ? payload.sub : null;
     const email = typeof payload.email === "string" ? payload.email : null;
     if (!userId || !email) return null;
@@ -132,12 +143,14 @@ export async function verifyOauthStateToken(
   expectedState: string,
 ): Promise<GithubOauthState | null> {
   try {
-    const { payload } = await jwtVerify(token, sessionSecretKey());
+    const { payload } = await jwtVerify(token, sessionSecretKey(), {
+      algorithms: ["HS256"],
+    });
     if (payload.sub !== expectedState) return null;
     const intent = payload.intent === "connect" ? "connect" : "login";
     const returnTo =
-      typeof payload.returnTo === "string" && payload.returnTo.startsWith("/")
-        ? payload.returnTo
+      typeof payload.returnTo === "string"
+        ? safeReturnTo(payload.returnTo)
         : "/sync-user";
     return { state: expectedState, intent, returnTo };
   } catch {

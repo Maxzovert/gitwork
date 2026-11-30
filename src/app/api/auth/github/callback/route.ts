@@ -152,10 +152,11 @@ export async function GET(request: NextRequest) {
 
       if (byGithub) {
         resolvedUserId = byGithub.id;
+        // Never overwrite emailAdress from GitHub on existing githubUserId rows —
+        // prevents claiming another user's future email.
         await db.user.update({
           where: { id: resolvedUserId },
           data: {
-            emailAdress: profile.email,
             imageUrl: profile.avatarUrl ?? undefined,
             firstName: firstName ?? undefined,
             lastName: lastName ?? undefined,

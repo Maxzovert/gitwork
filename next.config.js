@@ -11,6 +11,42 @@ const config = {
   experimental: {
     webpackMemoryOptimizations: true,
   },
+  poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+          {
+            key: "X-Frame-Options",
+            value: "SAMEORIGIN",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://upload-widget.cloudinary.com https://widget.cloudinary.com",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data: blob: https://avatars.githubusercontent.com https://github.com https://lh3.googleusercontent.com https://s.gravatar.com https://res.cloudinary.com",
+              "media-src 'self' blob: https://res.cloudinary.com",
+              "font-src 'self' data:",
+              "connect-src 'self' https://*.auth0.com https://api.github.com https://api.stripe.com https://*.sentry.io https://*.ingest.sentry.io https://api.cloudinary.com https://res.cloudinary.com https://generativelanguage.googleapis.com",
+              "frame-src 'self' https://*.auth0.com https://js.stripe.com https://hooks.stripe.com https://widget.cloudinary.com",
+              "frame-ancestors 'self'",
+              "base-uri 'self'",
+              "form-action 'self'",
+            ].join("; "),
+          },
+        ],
+      },
+    ];
+  },
   webpack: (webpackConfig, { dev }) => {
     if (!dev) {
       // PackFileCacheStrategy "Serializing big strings" can spike memory on small builders.

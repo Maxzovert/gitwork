@@ -1,27 +1,13 @@
 import { AuthForm } from "@/components/auth-form";
 import { AuthShell } from "@/components/auth-shell";
 import { getSessionUser } from "@/lib/auth0";
+import { safeReturnTo } from "@/lib/safe-return-to";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 function firstParam(value: string | string[] | undefined) {
   if (Array.isArray(value)) return value[0];
   return value;
-}
-
-function safeReturnTo(redirectUrl: string | undefined) {
-  if (!redirectUrl) return "/sync-user";
-  if (!redirectUrl.startsWith("/") || redirectUrl.startsWith("//")) {
-    return "/sync-user";
-  }
-  if (
-    redirectUrl.startsWith("/sign-in") ||
-    redirectUrl.startsWith("/sign-up") ||
-    redirectUrl.startsWith("/auth")
-  ) {
-    return "/sync-user";
-  }
-  return redirectUrl;
 }
 
 export default async function SignUpPage({

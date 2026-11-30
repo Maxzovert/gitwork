@@ -6,21 +6,31 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 
 import { getSessionUser } from "@/lib/auth0";
 import {
-  CREDIT_COSTS,
   InsufficientCreditsError,
+  qaCostForDepth,
   refundCredits,
   spendCredits,
 } from "@/lib/credits";
 import { generateEmbeddings } from "@/lib/gemini";
 import { backfillNullEmbeddings } from "@/lib/github-loader";
+import { getPlanEntitlements, type QaDepth } from "@/lib/plans";
 import { db } from "@/server/db";
 
 const google = createGoogleGenerativeAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
-const MAX_FILE_CHARS = 6000;
 const MAX_HISTORY_TURNS = 8;
+
+function qaLimits(depth: QaDepth) {
+  if (depth === "deep") {
+    return { fileChars: 8_000, hitLimit: 12, model: "gemini-3.1-flash-lite-preview" as const };
+  }
+  if (depth === "full") {
+    return { fileChars: 6_000, hitLimit: 8, model: "gemini-3.1-flash-lite-preview" as const };
+  }
+  return { fileChars: 2_500, hitLimit: 4, model: "gemini-3.1-flash-lite-preview" as const };
+}
 
 type SourceMatch = {
   filename: string;
@@ -34,6 +44,9 @@ export type AskQuestionResult = {
   threadId: string;
   turnIndex: number;
   branch: string;
+  plan: string;
+  qaDepth: QaDepth;
+  creditsCharged: number;
 };
 
 async function getProjectBranch(projectId: string, branchOverride?: string | null) {
@@ -138,9 +151,9 @@ function mergeUnique(primary: SourceMatch[], secondary: SourceMatch[], limit = 1
   return out;
 }
 
-function truncateSource(code: string) {
-  if (code.length <= MAX_FILE_CHARS) return code;
-  return `${code.slice(0, MAX_FILE_CHARS)}\n\n/* …truncated… */`;
+function truncateSource(code: string, maxChars: number) {
+  if (code.length <= maxChars) return code;
+  return `${code.slice(0, maxChars)}\n\n/* …truncated… */`;
 }
 
 async function searchByKeywords(
@@ -203,6 +216,7 @@ async function searchSimilarFiles(
   question: string,
   vectorQuery: string,
   branch?: string | null,
+  limit = 10,
 ) {
   const terms = extractSearchTerms(question);
   const [keywordHits, vectorHits] = await Promise.all([
@@ -214,7 +228,7 @@ async function searchSimilarFiles(
     `askQuestion search terms=${JSON.stringify(terms)} keywordHits=${keywordHits.length} vectorHits=${vectorHits.length}`,
   );
 
-  return mergeUnique(keywordHits, vectorHits, 10);
+  return mergeUnique(keywordHits, vectorHits, limit);
 }
 
 async function loadPinnedFiles(
@@ -321,16 +335,25 @@ export async function askQuestion(params: {
     });
   }
 
+  const billingUser = await db.user.findUnique({
+    where: { id: userId },
+    select: { plan: true },
+  });
+  const entitlements = getPlanEntitlements(billingUser?.plan);
+  const depth = entitlements.qa;
+  const limits = qaLimits(depth);
+  const qaCost = qaCostForDepth(depth);
+
   let spent = 0;
   try {
     await spendCredits({
       userId,
-      amount: CREDIT_COSTS.QA,
+      amount: qaCost,
       reason: "QA",
       projectId: params.projectId,
       referenceId: thread.id,
     });
-    spent = CREDIT_COSTS.QA;
+    spent = qaCost;
   } catch (error) {
     if (error instanceof InsufficientCreditsError) {
       throw error;
@@ -356,6 +379,7 @@ export async function askQuestion(params: {
       searchText,
       vectorQuery,
       branch,
+      limits.hitLimit,
     );
 
     if (!result.length) {
@@ -366,22 +390,25 @@ export async function askQuestion(params: {
           searchText,
           vectorQuery,
           branch,
+          limits.hitLimit,
         );
       }
     }
 
     const pinnedNames: string[] = [];
-    for (const turn of priorTurns.slice(-2)) {
-      const refs = turn.fileReference;
-      if (!Array.isArray(refs)) continue;
-      for (const ref of refs) {
-        if (
-          ref &&
-          typeof ref === "object" &&
-          "filename" in ref &&
-          typeof (ref as { filename: unknown }).filename === "string"
-        ) {
-          pinnedNames.push((ref as { filename: string }).filename);
+    if (entitlements.fileReferences) {
+      for (const turn of priorTurns.slice(-2)) {
+        const refs = turn.fileReference;
+        if (!Array.isArray(refs)) continue;
+        for (const ref of refs) {
+          if (
+            ref &&
+            typeof ref === "object" &&
+            "filename" in ref &&
+            typeof (ref as { filename: unknown }).filename === "string"
+          ) {
+            pinnedNames.push((ref as { filename: string }).filename);
+          }
         }
       }
     }
@@ -389,9 +416,9 @@ export async function askQuestion(params: {
     const pinned = await loadPinnedFiles(
       params.projectId,
       branch,
-      [...new Set(pinnedNames)].slice(0, 6),
+      [...new Set(pinnedNames)].slice(0, depth === "deep" ? 6 : 3),
     );
-    result = mergeUnique(pinned, result, 12);
+    result = mergeUnique(pinned, result, limits.hitLimit);
   } catch (error) {
     if (spent > 0) {
       await refundCredits({
@@ -406,7 +433,7 @@ export async function askQuestion(params: {
 
   let context = "";
   for (const doc of result) {
-    context += `source: ${doc.filename}\ncode content: ${truncateSource(doc.sourcecode)}\nsummary of file: ${doc.summary}\n\n`;
+    context += `source: ${doc.filename}\ncode content: ${truncateSource(doc.sourcecode, limits.fileChars)}\nsummary of file: ${doc.summary}\n\n`;
   }
 
   if (!context.trim()) {
@@ -422,21 +449,33 @@ export async function askQuestion(params: {
   }
   historyMessages.push({ role: "user", content: question });
 
-  const fileRefsForSave = result.map((r) => ({
-    filename: r.filename,
-    sourceCode: truncateSource(r.sourcecode),
-    summary: r.summary,
-  }));
+  const includeRefs = entitlements.fileReferences;
+  const fileRefsForSave = includeRefs
+    ? result.map((r) => ({
+        filename: r.filename,
+        sourceCode: entitlements.codeSnippets
+          ? truncateSource(r.sourcecode, limits.fileChars)
+          : "",
+        summary: r.summary,
+      }))
+    : [];
 
   const threadId = thread.id;
+  const depthInstruction =
+    depth === "basic"
+      ? "Keep answers short (under ~120 words). Do not dump large code blocks."
+      : depth === "deep"
+        ? "Provide deep multi-file reasoning. Cite filenames and explain how pieces connect."
+        : "Answer clearly with enough detail for a developer; cite filenames when useful.";
 
   (async () => {
     let fullAnswer = "";
     try {
       const { textStream } = streamText({
-        model: google("gemini-3.1-flash-lite-preview"),
+        model: google(limits.model),
         system: `You are an AI code assistant who answers questions about the codebase. Your target audience is a technical intern who is looking to understand the codebase.
 Be friendly, precise, and cite filenames from the context when relevant.
+${depthInstruction}
 If the context does not provide the answer and conversation history also does not, say you don't know.
 You may use prior conversation turns to resolve follow-ups like "where is that called?".
 START CONTEXT BLOCK
@@ -485,9 +524,12 @@ END OF CONTEXT BLOCK`,
 
   return {
     output: stream.value,
-    fileReferences: result,
+    fileReferences: includeRefs ? result : [],
     threadId,
     turnIndex,
     branch,
+    plan: entitlements.id,
+    qaDepth: depth,
+    creditsCharged: spent,
   };
 }

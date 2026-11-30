@@ -8,6 +8,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GitworkLogo } from "@/components/gitwork-logo";
+import { PlanComparisonTable } from "@/components/plan-comparison-table";
 import { cn } from "@/lib/utils";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -475,6 +476,12 @@ export default function LandingPage() {
             >
               How it works
             </a>
+            <a
+              href="#pricing"
+              className="text-base font-medium tracking-[-0.03em] text-[#141413]"
+            >
+              Pricing
+            </a>
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3">
@@ -514,6 +521,9 @@ export default function LandingPage() {
             </a>
             <a href="#how" onClick={() => setMenuOpen(false)}>
               How it works
+            </a>
+            <a href="#pricing" onClick={() => setMenuOpen(false)}>
+              Pricing
             </a>
             <Link href="/sign-in" onClick={() => setMenuOpen(false)}>
               Sign in
@@ -1065,6 +1075,28 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Pricing */}
+      <section
+        id="pricing"
+        data-reveal-section
+        className="relative mx-auto max-w-[1280px] overflow-visible px-6 py-16 sm:px-10 lg:px-12"
+      >
+        <div className="max-w-2xl">
+          <Eyebrow>Pricing</Eyebrow>
+          <h2 className="font-display mt-4 text-[36px] leading-[44px] tracking-[-0.02em] sm:text-[48px] sm:leading-[1.05]">
+            Plans unlock depth. Credits meter AI.
+          </h2>
+          <p className="mt-4 text-base leading-[1.4] font-[450] text-[#696969]">
+            Unlimited projects on every plan. Feature limits and AI capacity
+            stay separate — when credits hit zero, your repos and saved answers
+            stay.
+          </p>
+        </div>
+        <div className="mt-10">
+          <PlanComparisonTable variant="public" />
+        </div>
+      </section>
+
       {/* CTA band */}
       <section className="relative overflow-visible px-6 pb-8 sm:px-10 lg:px-12">
         <LandingFloat
@@ -1164,6 +1196,11 @@ export default function LandingPage() {
                 <li>
                   <a href="#how" className="hover:underline">
                     How it works
+                  </a>
+                </li>
+                <li>
+                  <a href="#pricing" className="hover:underline">
+                    Pricing
                   </a>
                 </li>
               </ul>

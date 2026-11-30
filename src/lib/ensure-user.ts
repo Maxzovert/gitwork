@@ -61,6 +61,14 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
       );
     }
 
+    // Do not link/create by email unless Auth0 reports the address as verified.
+    // (GitHub-native sessions set emailVerified=true after verified-email OAuth.)
+    if (auth0Sub && sessionUser.emailVerified === false) {
+      throw new Error(
+        "Verify your email address before continuing. Check your inbox, then sign in again.",
+      );
+    }
+
     const { firstName, lastName } = splitName(sessionUser);
     const profile = {
       emailAdress: email,
@@ -80,7 +88,7 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
       return existing.id;
     }
 
-    // Same email already used (often after GitHub login) — link Auth0 to that row.
+    // Same verified email → same person (GitHub-first, or Auth0 issued a new `sub`).
     const byEmail = await db.user.findUnique({
       where: { emailAdress: email },
       select: { id: true, auth0Sub: true },
@@ -88,15 +96,23 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
 
     if (byEmail) {
       if (
-        byEmail.auth0Sub &&
         auth0Sub &&
-        byEmail.auth0Sub !== auth0Sub &&
-        byEmail.id !== auth0Sub
+        byEmail.auth0Sub &&
+        byEmail.auth0Sub !== auth0Sub
       ) {
-        throw new Error(
-          "This email is already linked to another account. Sign in with GitHub or the original method.",
+        console.warn(
+          `[ensureDbUser] Re-linking email ${email} from ${byEmail.auth0Sub} → ${auth0Sub}`,
         );
+        // Free the unique auth0Sub if an orphan row somehow holds the new sub.
+        await db.user.updateMany({
+          where: {
+            auth0Sub,
+            id: { not: byEmail.id },
+          },
+          data: { auth0Sub: null },
+        });
       }
+
       await db.user.update({
         where: { id: byEmail.id },
         data: {

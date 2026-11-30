@@ -1,27 +1,13 @@
 import { AuthForm } from "@/components/auth-form";
 import { AuthShell } from "@/components/auth-shell";
 import { getSessionUser } from "@/lib/auth0";
+import { safeReturnTo } from "@/lib/safe-return-to";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 function firstParam(value: string | string[] | undefined) {
   if (Array.isArray(value)) return value[0];
   return value;
-}
-
-function safeReturnTo(redirectUrl: string | undefined) {
-  if (!redirectUrl) return "/sync-user";
-  if (!redirectUrl.startsWith("/") || redirectUrl.startsWith("//")) {
-    return "/sync-user";
-  }
-  if (
-    redirectUrl.startsWith("/sign-in") ||
-    redirectUrl.startsWith("/sign-up") ||
-    redirectUrl.startsWith("/auth")
-  ) {
-    return "/sync-user";
-  }
-  return redirectUrl;
 }
 
 export default async function SignInPage({
@@ -33,9 +19,14 @@ export default async function SignInPage({
   const returnTo = safeReturnTo(firstParam(params.redirect_url));
   const session = await getSessionUser();
   const rawError = firstParam(params.error);
-  const authError = rawError
-    ? decodeURIComponent(rawError).replace(/\+/g, " ")
-    : null;
+  let authError: string | null = null;
+  if (rawError) {
+    try {
+      authError = decodeURIComponent(rawError).replace(/\+/g, " ");
+    } catch {
+      authError = "Sign-in failed. Please try again.";
+    }
+  }
 
   return (
     <AuthShell subtitle="Sign in to your workspace">

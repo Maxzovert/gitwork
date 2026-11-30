@@ -35,6 +35,8 @@ const defaultSettings = {
 export const settingsRouter = createTRPCRouter({
   getProfile: protectedProcedure.query(async ({ ctx }) => {
     const userId = ctx.user.userId!;
+    const { getUserBilling } = await import("@/lib/credits");
+    const billing = await getUserBilling(userId);
     const user = await ctx.db.user.findUnique({
       where: { id: userId },
       select: {
@@ -45,6 +47,7 @@ export const settingsRouter = createTRPCRouter({
         imageUrl: true,
         githubUserId: true,
         credits: true,
+        plan: true,
       },
     });
     if (!user) return null;
@@ -56,16 +59,16 @@ export const settingsRouter = createTRPCRouter({
       name,
       picture: user.imageUrl,
       githubUserId: user.githubUserId,
-      credits: user.credits,
+      credits: billing.balance,
+      plan: billing.plan,
+      creditPeriodEndsAt: billing.creditPeriodEndsAt,
     };
   }),
 
   getCredits: protectedProcedure.query(async ({ ctx }) => {
     const userId = ctx.user.userId!;
-    const user = await ctx.db.user.findUnique({
-      where: { id: userId },
-      select: { credits: true },
-    });
+    const { getUserBilling } = await import("@/lib/credits");
+    const billing = await getUserBilling(userId);
     const transactions = await ctx.db.creditTransaction.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
@@ -81,7 +84,10 @@ export const settingsRouter = createTRPCRouter({
       },
     });
     return {
-      balance: user?.credits ?? 0,
+      balance: billing.balance,
+      plan: billing.plan,
+      creditPeriodEndsAt: billing.creditPeriodEndsAt,
+      entitlements: billing.entitlements,
       transactions,
     };
   }),

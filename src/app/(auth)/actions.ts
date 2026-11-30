@@ -2,6 +2,8 @@
 
 import { redirect } from "next/navigation";
 
+import { safeReturnTo } from "@/lib/safe-return-to";
+
 const DB_CONNECTION =
   process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication";
 
@@ -20,20 +22,6 @@ function clientId() {
   return id;
 }
 
-function safeReturnTo(value: unknown) {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) {
-    return "/sync-user";
-  }
-  if (
-    value.startsWith("/sign-in") ||
-    value.startsWith("/sign-up") ||
-    value.startsWith("/auth")
-  ) {
-    return "/sync-user";
-  }
-  return value;
-}
-
 export type AuthActionState = {
   error?: string;
   ok?: boolean;
@@ -48,7 +36,11 @@ export async function signUpWithEmail(
     .toLowerCase();
   const password = String(formData.get("password") ?? "");
   const name = String(formData.get("name") ?? "").trim();
-  const returnTo = safeReturnTo(formData.get("returnTo"));
+  const returnTo = safeReturnTo(
+    typeof formData.get("returnTo") === "string"
+      ? String(formData.get("returnTo"))
+      : undefined,
+  );
 
   if (!email || !password) {
     return { error: "Email and password are required." };
@@ -108,7 +100,11 @@ export async function signInWithEmail(
     .trim()
     .toLowerCase();
   const password = String(formData.get("password") ?? "");
-  const returnTo = safeReturnTo(formData.get("returnTo"));
+  const returnTo = safeReturnTo(
+    typeof formData.get("returnTo") === "string"
+      ? String(formData.get("returnTo"))
+      : undefined,
+  );
 
   if (!email || !password) {
     return { error: "Email and password are required." };
