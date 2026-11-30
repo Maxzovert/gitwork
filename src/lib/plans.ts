@@ -27,6 +27,11 @@ export type PlanEntitlements = {
   crossProject: boolean;
   generalChat: boolean;
   codebaseQa: boolean;
+  /**
+   * Pause between file summary/embed calls during indexing.
+   * Lower = faster throughput (still subject to Gemini rate limits).
+   */
+  indexDelayMs: number;
 };
 
 /**
@@ -52,6 +57,7 @@ export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
     crossProject: false,
     generalChat: true,
     codebaseQa: true,
+    indexDelayMs: 450,
   },
   BASIC: {
     id: "BASIC",
@@ -70,6 +76,8 @@ export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
     crossProject: false,
     generalChat: true,
     codebaseQa: true,
+    /** Noticeably snappier than Free without matching Plus burst rate. */
+    indexDelayMs: 120,
   },
   PRO: {
     id: "PRO",
@@ -88,6 +96,7 @@ export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
     crossProject: true,
     generalChat: true,
     codebaseQa: true,
+    indexDelayMs: 40,
   },
 };
 

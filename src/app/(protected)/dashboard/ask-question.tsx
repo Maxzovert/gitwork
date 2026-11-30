@@ -5,9 +5,7 @@ import Image from "next/image";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUser } from "@auth0/nextjs-auth0";
-import {
-  Loader2,
-} from "lucide-react";
+import { FileCode2, Loader2, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 import useProjects from "@/hooks/use-projects";
@@ -17,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ThemeSelect } from "@/components/ui/theme-select";
 import { GitworkLogo } from "@/components/gitwork-logo";
+import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
 import {
   Dialog,
   DialogContent,
@@ -30,9 +29,52 @@ import {
   FileReferences,
   type FileReference,
 } from "@/components/file-references";
+import { ProcessingWaitHint } from "@/components/processing-wait-hint";
 
 export type { FileReference };
 export { FileReferences };
+
+function FileReferencesUpgradeHint({ className }: { className?: string }) {
+  const [buyOpen, setBuyOpen] = useState(false);
+
+  return (
+    <>
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-dust bg-lifted px-4 py-3",
+          className,
+        )}
+      >
+        <div className="flex min-w-0 items-start gap-2.5">
+          <FileCode2 className="mt-0.5 size-4 shrink-0 text-signal" aria-hidden />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-ink">
+              Want to see file references?
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-slate">
+              Upgrade to open the exact source files behind each answer.
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-8 shrink-0 border-dust"
+          onClick={() => setBuyOpen(true)}
+        >
+          <Zap className="size-3.5 text-signal" />
+          Upgrade plan
+        </Button>
+      </div>
+      <BuyCreditsDialog
+        open={buyOpen}
+        onOpenChange={setBuyOpen}
+        defaultTab="plans"
+      />
+    </>
+  );
+}
 
 export function MarkdownAnswer({ content }: { content: string }) {
   return (
@@ -152,6 +194,9 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
   const credits = api.settings.getCredits.useQuery(undefined, {
     staleTime: 15_000,
   });
+  const canViewFileReferences = Boolean(
+    credits.data?.entitlements?.fileReferences,
+  );
   const user = {
     picture: auth0User?.picture ?? profile.data?.picture ?? null,
   };
@@ -353,7 +398,8 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
         }}
       >
         <DialogContent className="flex max-h-[88vh] w-full flex-col gap-0 overflow-hidden border-dust bg-white p-0 shadow-xl sm:max-w-4xl">
-          <DialogHeader className="shrink-0 border-b border-dust bg-lifted px-5 py-4 pr-14 text-left sm:px-6">
+          {/* pr-* must beat sm:px — otherwise the absolute close X overlaps New thread */}
+          <DialogHeader className="shrink-0 border-b border-dust bg-lifted px-5 py-4 pr-14 text-left sm:pl-6 sm:pr-16">
             <div className="flex items-start gap-3">
               <GitworkLogo size={34} className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
@@ -369,7 +415,7 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 shrink-0 border-dust text-sm"
+                className="mr-1 h-8 shrink-0 border-dust text-sm"
                 disabled={loading}
                 onClick={() => {
                   resetThread();
@@ -407,6 +453,13 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
               </section>
             ))}
 
+            {!loading &&
+            turns.length > 0 &&
+            !canViewFileReferences &&
+            turns.every((turn) => turn.fileReferences.length === 0) ? (
+              <FileReferencesUpgradeHint />
+            ) : null}
+
             {loading ? (
               <section className="space-y-3">
                 {streamingQuestion ? (
@@ -428,12 +481,20 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
                     Thinking through your codebase…
                   </div>
                 )}
+                <ProcessingWaitHint
+                  active
+                  upgradeAfterMs={8_000}
+                  label={streamingAnswer ? "Streaming" : "Elapsed"}
+                  className="px-1"
+                />
                 {streamingRefs.length > 0 ? (
                   <FileReferences
                     files={streamingRefs}
                     githubUrl={project?.githubUrl}
                     branch={threadBranch || selectedBranch || null}
                   />
+                ) : !canViewFileReferences && streamingAnswer ? (
+                  <FileReferencesUpgradeHint />
                 ) : null}
               </section>
             ) : null}
@@ -486,11 +547,7 @@ const AskQuestionCard = ({ className }: AskQuestionCardProps) => {
             </h3>
             <p className="mt-2 text-sm leading-relaxed text-slate">
               Ask anything about the indexed code. Follow-ups keep branch and
-              file context. 1 credit per turn
-              {typeof credits.data?.balance === "number"
-                ? ` · ${credits.data.balance} left`
-                : ""}
-              .
+              file context. 1 credit per turn.
             </p>
           </div>
 

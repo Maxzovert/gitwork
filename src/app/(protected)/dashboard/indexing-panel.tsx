@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ThemeSelect } from "@/components/ui/theme-select";
 import { StatusBadge } from "@/components/status-badge";
+import { ProcessingWaitHint } from "@/components/processing-wait-hint";
 
 export default function IndexingPanel({ className }: { className?: string }) {
   const { project } = useProjects();
@@ -81,6 +82,11 @@ export default function IndexingPanel({ className }: { className?: string }) {
   };
 
   if (!project) return null;
+
+  const job = indexingStatus.data?.job;
+  const jobRunning =
+    job?.status === "QUEUED" || job?.status === "PROCESSING";
+  const isIndexing = startIndexing.isPending || jobRunning;
 
   return (
     <div
@@ -157,20 +163,18 @@ export default function IndexingPanel({ className }: { className?: string }) {
         </div>
       </div>
 
-      {indexingStatus.data?.job ? (
+      {job ? (
         <div className="mt-3 space-y-2">
           <div className="h-2 overflow-hidden rounded-full bg-ghost">
             <div
               className="h-full bg-ink transition-all"
               style={{
                 width: `${
-                  indexingStatus.data.job.totalFiles
+                  job.totalFiles
                     ? Math.max(
                         6,
                         Math.round(
-                          (indexingStatus.data.job.processedFiles /
-                            indexingStatus.data.job.totalFiles) *
-                            100,
+                          (job.processedFiles / job.totalFiles) * 100,
                         ),
                       )
                     : 0
@@ -178,27 +182,37 @@ export default function IndexingPanel({ className }: { className?: string }) {
               }}
             />
           </div>
-          <p className="text-xs text-slate">
-            {indexingStatus.data.job.mode === "INCREMENTAL"
-              ? "Incremental"
-              : "Full"}{" "}
-            · {indexingStatus.data.job.processedFiles}/
-            {indexingStatus.data.job.totalFiles || 0} files processed
-            {indexingStatus.data.job.failedFiles
-              ? ` · ${indexingStatus.data.job.failedFiles} failed`
-              : ""}
-            {indexingStatus.data.job.mode === "INCREMENTAL"
-              ? ` · +${indexingStatus.data.job.addedFiles ?? 0} ~${indexingStatus.data.job.modifiedFiles ?? 0} −${indexingStatus.data.job.removedFiles ?? 0}`
-              : ""}
-            {indexingStatus.data.job.branch
-              ? ` · Branch ${indexingStatus.data.job.branch}`
-              : ""}
-          </p>
-          {indexingStatus.data.job.errorMessage ? (
-            <p className="text-xs text-signal">
-              {indexingStatus.data.job.errorMessage}
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <p className="text-xs text-slate">
+              {job.mode === "INCREMENTAL" ? "Incremental" : "Full"} ·{" "}
+              {job.processedFiles}/{job.totalFiles || 0} files processed
+              {job.failedFiles ? ` · ${job.failedFiles} failed` : ""}
+              {job.mode === "INCREMENTAL"
+                ? ` · +${job.addedFiles ?? 0} ~${job.modifiedFiles ?? 0} −${job.removedFiles ?? 0}`
+                : ""}
+              {job.branch ? ` · Branch ${job.branch}` : ""}
             </p>
+            {isIndexing ? (
+              <ProcessingWaitHint
+                active
+                startedAt={jobRunning ? job.startedAt : null}
+                upgradeAfterMs={12_000}
+                label="Elapsed"
+                className="ml-auto"
+              />
+            ) : null}
+          </div>
+          {job.errorMessage ? (
+            <p className="text-xs text-signal">{job.errorMessage}</p>
           ) : null}
+        </div>
+      ) : isIndexing ? (
+        <div className="mt-3">
+          <ProcessingWaitHint
+            active
+            upgradeAfterMs={12_000}
+            label="Starting index"
+          />
         </div>
       ) : null}
     </div>

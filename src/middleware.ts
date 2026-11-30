@@ -8,6 +8,7 @@ function isPublicPath(pathname: string) {
   if (pathname.startsWith("/auth")) return true;
   if (pathname.startsWith("/api/auth/github")) return true;
   if (pathname.startsWith("/api/auth/logout")) return true;
+  if (pathname.startsWith("/api/auth/demo-login")) return true;
   if (pathname.startsWith("/sign-in")) return true;
   if (pathname.startsWith("/sign-up")) return true;
   if (pathname.startsWith("/api/webhooks")) return true;
@@ -33,7 +34,8 @@ export async function middleware(request: NextRequest) {
   // Direct GitHub OAuth + unified logout must not require a prior session.
   if (
     pathname.startsWith("/api/auth/github") ||
-    pathname.startsWith("/api/auth/logout")
+    pathname.startsWith("/api/auth/logout") ||
+    pathname.startsWith("/api/auth/demo-login")
   ) {
     return authRes;
   }

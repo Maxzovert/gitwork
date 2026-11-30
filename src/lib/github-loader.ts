@@ -23,19 +23,32 @@ import {
 } from "@/lib/github-diff";
 import { createGithubClient } from "./github-auth";
 import { parseGithubUrl } from "./github-url";
+import { notifyIndexingJobFinished } from "@/lib/notifications";
 
 dotenv.config();
 
 /** Fallback when plan cannot be resolved. Prefer `maxFilesForProject`. */
 export const MAX_FILES_TO_INDEX = 100;
-const DELAY_BETWEEN_FILES_MS = 500;
+const DEFAULT_DELAY_BETWEEN_FILES_MS = 450;
 
 async function maxFilesForProject(projectId: string) {
   const plan = await resolveProjectOwnerPlan(projectId);
   return getPlanEntitlements(plan).maxFilesPerProject;
 }
 
+async function indexDelayMsForProject(projectId: string) {
+  const plan = await resolveProjectOwnerPlan(projectId);
+  return getPlanEntitlements(plan).indexDelayMs;
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function pauseBetweenIndexFiles(projectId?: string | null) {
+  const ms = projectId
+    ? await indexDelayMsForProject(projectId)
+    : DEFAULT_DELAY_BETWEEN_FILES_MS;
+  if (ms > 0) await sleep(ms);
+}
 
 const IGNORE_PATHS = [
   "node_modules",
@@ -291,7 +304,7 @@ export async function backfillNullEmbeddings(projectId: string) {
     }
 
     if (i < nullRows.length - 1) {
-      await sleep(DELAY_BETWEEN_FILES_MS);
+      await pauseBetweenIndexFiles(projectId);
     }
   }
 
@@ -397,10 +410,19 @@ async function updateJobProgress(
     baseSha?: string | null;
   },
 ) {
-  await db.indexingJob.update({
+  const job = await db.indexingJob.update({
     where: { id: jobId },
     data,
+    select: { id: true, projectId: true, status: true },
   });
+
+  if (data.status === "COMPLETED" || data.status === "FAILED") {
+    void notifyIndexingJobFinished({
+      jobId: job.id,
+      projectId: job.projectId,
+      status: data.status,
+    });
+  }
 }
 
 async function upsertBranchIndexState(params: {
@@ -643,7 +665,7 @@ export async function runIndexingJob(
       });
 
       if (index < filesToIndex.length - 1) {
-        await sleep(DELAY_BETWEEN_FILES_MS);
+        await pauseBetweenIndexFiles(projectId);
       }
     }
 
@@ -890,7 +912,7 @@ export async function runIncrementalIndexingJob(
       });
 
       if (index < pathsToFetch.length - 1) {
-        await sleep(DELAY_BETWEEN_FILES_MS);
+        await pauseBetweenIndexFiles(projectId);
       }
     }
 

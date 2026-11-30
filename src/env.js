@@ -18,6 +18,10 @@ export const env = createEnv({
     GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
     /** 64-char hex (32 bytes) used for AES-256-GCM of user API tokens */
     TOKEN_ENCRYPTION_KEY: z.string().min(32).optional(),
+    /** Resend transactional email (optional in local/dev) */
+    RESEND_API_KEY: z.string().min(1).optional(),
+    /** Verified sender, e.g. Gitwork <onboarding@resend.dev> or your domain */
+    EMAIL_FROM: z.string().min(3).optional(),
   },
 
   /**
@@ -41,6 +45,8 @@ export const env = createEnv({
     GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID,
     GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,
     TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
+    RESEND_API_KEY: process.env.RESEND_API_KEY,
+    EMAIL_FROM: process.env.EMAIL_FROM,
   },
   /**
    * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially

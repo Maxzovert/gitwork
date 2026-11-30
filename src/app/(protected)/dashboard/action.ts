@@ -27,7 +27,8 @@ function qaLimits(depth: QaDepth) {
     return { fileChars: 8_000, hitLimit: 12, model: "gemini-3.1-flash-lite-preview" as const };
   }
   if (depth === "full") {
-    return { fileChars: 6_000, hitLimit: 8, model: "gemini-3.1-flash-lite-preview" as const };
+    // Keep Pro (BASIC) snappy: slightly leaner context than before.
+    return { fileChars: 4_500, hitLimit: 6, model: "gemini-3.1-flash-lite-preview" as const };
   }
   return { fileChars: 2_500, hitLimit: 4, model: "gemini-3.1-flash-lite-preview" as const };
 }

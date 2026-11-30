@@ -15,6 +15,7 @@ import {
   FileReferences,
   type FileReference,
 } from "@/components/file-references";
+import { ProcessingWaitHint } from "@/components/processing-wait-hint";
 
 function sourceLabel(source?: "docs" | "analysis" | "mixed") {
   if (source === "docs") return "From README";
@@ -98,6 +99,22 @@ export default function ProjectOverviewPage() {
         <p className="rounded-xl border border-[#d1cdc7] bg-[#fff8f4] px-4 py-3 text-sm text-[#6b3d26]">
           The repo was re-indexed after this overview. Refresh to update it.
         </p>
+      ) : null}
+
+      {generateOverview.isPending ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#d1cdc7] bg-[#fcfbfa] px-4 py-3">
+          <RefreshCw className="size-4 shrink-0 animate-spin text-[#cf4500]" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p className="text-sm font-medium text-[#141413]">
+              Generating overview…
+            </p>
+            <ProcessingWaitHint
+              active
+              upgradeAfterMs={10_000}
+              label="Elapsed"
+            />
+          </div>
+        </div>
       ) : null}
 
       {overviewQuery.isLoading ? (

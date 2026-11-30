@@ -1055,8 +1055,12 @@ export const projectRouter = createTRPCRouter({
           },
           questions: {
             orderBy: { turnIndex: "asc" },
-            take: 1,
-            select: { question: true, createdAt: true },
+            select: {
+              id: true,
+              turnIndex: true,
+              question: true,
+              createdAt: true,
+            },
           },
           _count: { select: { questions: true } },
         },

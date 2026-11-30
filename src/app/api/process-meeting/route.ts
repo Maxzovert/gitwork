@@ -6,6 +6,7 @@ import {
   refundCredits,
   spendCredits,
 } from "@/lib/credits";
+import { notifyMeetingFinished } from "@/lib/notifications";
 import { PlanForbiddenError, getPlanEntitlements, planAllows } from "@/lib/plans";
 import { db } from "@/server/db";
 import { NextRequest, NextResponse } from "next/server";
@@ -110,12 +111,20 @@ export async function POST(req: NextRequest) {
           meetingId,
         })),
       });
+      const meetingName = summaries[0]?.headline;
       await db.meeting.update({
         where: { id: meetingId },
         data: {
           status: "COMPLETED",
-          name: summaries[0]?.headline,
+          name: meetingName,
         },
+      });
+      void notifyMeetingFinished({
+        meetingId,
+        projectId,
+        status: "COMPLETED",
+        meetingName: meetingName ?? meeting.name,
+        issueCount: summaries.length,
       });
       return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
@@ -125,6 +134,14 @@ export async function POST(req: NextRequest) {
         projectId,
         referenceId: meetingId,
       }).catch(() => undefined);
+      void notifyMeetingFinished({
+        meetingId,
+        projectId,
+        status: "FAILED",
+        meetingName: meeting.name,
+        errorMessage:
+          error instanceof Error ? error.message : "Meeting processing failed",
+      });
       throw error;
     }
   } catch (error) {

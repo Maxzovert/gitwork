@@ -18,6 +18,7 @@ import { minidenticon } from "minidenticons";
 import { EmptyState } from "@/components/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { ProcessingWaitHint } from "@/components/processing-wait-hint";
 import { toast } from "sonner";
 import { githubCommitUrl, parseGithubUrl } from "@/lib/github-url";
 
@@ -291,18 +292,6 @@ const CommitLog = () => {
                     {shortHash}
                     <ExternalLink className="size-3" />
                   </Link>
-                </div>
-
-                <h3 className="mt-2 font-display text-[15px] leading-snug tracking-[-0.02em] text-[#141413]">
-                  {subject}
-                </h3>
-                {bodyLines.length > 0 ? (
-                  <p className="mt-1 line-clamp-3 text-sm leading-6 text-[#696969]">
-                    {bodyLines.join(" ")}
-                  </p>
-                ) : null}
-
-                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -315,7 +304,7 @@ const CommitLog = () => {
                         commit.commitMessage,
                       )
                     }
-                    className="h-8 rounded-lg border-[#d1cdc7] text-xs text-[#141413]"
+                    className="h-7 rounded-lg border-[#d1cdc7] px-2 text-xs text-[#141413]"
                   >
                     {isBusy ? (
                       <>
@@ -334,7 +323,24 @@ const CommitLog = () => {
                       </>
                     )}
                   </Button>
+                  {isBusy ? (
+                    <ProcessingWaitHint
+                      active
+                      upgradeAfterMs={8_000}
+                      label="Elapsed"
+                      compact
+                    />
+                  ) : null}
                 </div>
+
+                <h3 className="mt-2 font-display text-[15px] leading-snug tracking-[-0.02em] text-[#141413]">
+                  {subject}
+                </h3>
+                {bodyLines.length > 0 ? (
+                  <p className="mt-1 line-clamp-3 text-sm leading-6 text-[#696969]">
+                    {bodyLines.join(" ")}
+                  </p>
+                ) : null}
 
                 {isOpen && changes.length > 0 ? (
                   <div className="mt-3 rounded-xl bg-[#f3f0ee]/70 px-3 py-2.5">

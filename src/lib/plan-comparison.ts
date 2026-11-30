@@ -55,22 +55,32 @@ export const PLAN_COLUMNS: PlanColumn[] = (
   };
 });
 
+/** Relative AI/indexing throughput marketed in plan comparison. */
+export const PLAN_PROCESSING_SPEED: Record<PlanTier, string> = {
+  FREE: "Standard",
+  BASIC: "Faster",
+  PRO: "Fastest",
+};
+
 /** Short bullets for card / dialog layouts (not the full matrix). */
 export const PLAN_CARD_HIGHLIGHTS: Record<PlanTier, string[]> = {
   FREE: [
     "10,000 lifetime AI credits",
+    "Standard processing speed",
     "100 files / project · 1 seat",
     "Basic Q&A · basic overview",
     "Unlimited projects",
   ],
   BASIC: [
     "50,000 credits / 30 days",
+    "Faster indexing, summaries & answers",
     "500 files · full Q&A + snippets",
     "Limited meetings & PR digests",
     "Unlimited projects · 1 seat",
   ],
   PRO: [
     "150,000 credits / 30 days",
+    "Fastest processing priority",
     "2,000 files · deep Q&A",
     "Meetings, digests, architecture",
     "Cross-project · 5+ seats",
@@ -90,6 +100,14 @@ export const PLAN_TABLE_ROWS: PlanTableRow[] = [
       FREE: `${PLAN_ENTITLEMENTS.FREE.credits.amount.toLocaleString()} lifetime`,
       BASIC: `${PLAN_ENTITLEMENTS.BASIC.credits.amount.toLocaleString()} / 30 days`,
       PRO: `${PLAN_ENTITLEMENTS.PRO.credits.amount.toLocaleString()} / 30 days`,
+    },
+  },
+  {
+    feature: "Processing speed",
+    values: {
+      FREE: PLAN_PROCESSING_SPEED.FREE,
+      BASIC: PLAN_PROCESSING_SPEED.BASIC,
+      PRO: PLAN_PROCESSING_SPEED.PRO,
     },
   },
   {

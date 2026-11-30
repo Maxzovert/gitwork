@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import * as Sentry from "@sentry/nextjs";
 
 import { getSessionUser, type SessionUser } from "@/lib/auth0";
+import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { db } from "@/server/db";
 
 function splitName(user: SessionUser) {
@@ -45,6 +46,7 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
     });
 
     if (existing && !options?.refreshProfile) {
+      await assertUserNotBanned(existing.id);
       if (auth0Sub && existing.auth0Sub !== auth0Sub) {
         await db.user.update({
           where: { id: existing.id },
@@ -78,6 +80,7 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
     };
 
     if (existing) {
+      await assertUserNotBanned(existing.id);
       await db.user.update({
         where: { id: existing.id },
         data: {
@@ -113,6 +116,7 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
         });
       }
 
+      await assertUserNotBanned(byEmail.id);
       await db.user.update({
         where: { id: byEmail.id },
         data: {
@@ -144,6 +148,7 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
           select: { id: true },
         });
         if (again) {
+          await assertUserNotBanned(again.id);
           await db.user.update({
             where: { id: again.id },
             data: {
@@ -157,14 +162,16 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
       throw error;
     }
   } catch (error) {
-    Sentry.captureException(error, {
-      tags: { scope: "ensureDbUser" },
-      extra: {
-        sessionKey,
-        auth0Sub,
-        refreshProfile: options?.refreshProfile ?? false,
-      },
-    });
+    if (!(error instanceof AccountBannedError)) {
+      Sentry.captureException(error, {
+        tags: { scope: "ensureDbUser" },
+        extra: {
+          sessionKey,
+          auth0Sub,
+          refreshProfile: options?.refreshProfile ?? false,
+        },
+      });
+    }
     throw error;
   }
 }

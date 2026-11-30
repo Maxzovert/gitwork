@@ -9,6 +9,7 @@ import {
   signUpWithEmail,
   type AuthActionState,
 } from "@/app/(auth)/actions";
+import { DemoLoginForm } from "@/components/demo-login-form";
 import { SignOutButton } from "@/components/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -174,6 +175,8 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
           </>
         )}
       </p>
+
+      {!isSignUp ? <DemoLoginForm returnTo={returnTo} /> : null}
     </div>
   );
 }
