@@ -83,12 +83,54 @@ export const settingsRouter = createTRPCRouter({
         referenceId: true,
       },
     });
+
+    const days = 14;
+    const dayKey = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+    const since = new Date();
+    since.setHours(0, 0, 0, 0);
+    since.setDate(since.getDate() - (days - 1));
+
+    const spendRows = await ctx.db.creditTransaction.findMany({
+      where: {
+        userId,
+        createdAt: { gte: since },
+        amount: { lt: 0 },
+      },
+      select: { createdAt: true, amount: true },
+      orderBy: { createdAt: "asc" },
+    });
+
+    const spendByDayMap = new Map<string, number>();
+    for (let i = 0; i < days; i++) {
+      const day = new Date(since);
+      day.setDate(since.getDate() + i);
+      spendByDayMap.set(dayKey(day), 0);
+    }
+    for (const row of spendRows) {
+      const key = dayKey(row.createdAt);
+      if (!spendByDayMap.has(key)) continue;
+      spendByDayMap.set(
+        key,
+        (spendByDayMap.get(key) ?? 0) + Math.abs(row.amount),
+      );
+    }
+    const spendByDay = [...spendByDayMap.entries()].map(([date, spent]) => ({
+      date,
+      spent,
+    }));
+
     return {
       balance: billing.balance,
       plan: billing.plan,
       creditPeriodEndsAt: billing.creditPeriodEndsAt,
       entitlements: billing.entitlements,
       transactions,
+      spendByDay,
     };
   }),
 
