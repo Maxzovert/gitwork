@@ -162,6 +162,10 @@ export const AI_CREDIT_COSTS = {
   OVERVIEW_BASIC: 400,
   OVERVIEW_FULL: 900,
   OVERVIEW_ADVANCED: 1_400,
+  /** Limited architecture map (Pro) */
+  ARCHITECTURE_LIMITED: 900,
+  /** Full architecture analysis (Plus) */
+  ARCHITECTURE: 1_600,
   MEETING: 2_500,
   DIGEST: 1_200,
   DIGEST_LIMITED: 600,
@@ -179,6 +183,12 @@ export function overviewCostForDepth(depth: OverviewDepth) {
   if (depth === "advanced") return AI_CREDIT_COSTS.OVERVIEW_ADVANCED;
   if (depth === "full") return AI_CREDIT_COSTS.OVERVIEW_FULL;
   return AI_CREDIT_COSTS.OVERVIEW_BASIC;
+}
+
+export function architectureCostForAccess(access: FeatureAccess) {
+  if (access === true) return AI_CREDIT_COSTS.ARCHITECTURE;
+  if (access === "limited") return AI_CREDIT_COSTS.ARCHITECTURE_LIMITED;
+  return 0;
 }
 
 export function indexCost(fileCount: number) {

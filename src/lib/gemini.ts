@@ -378,6 +378,192 @@ ${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
   }
 }
 
+export type ArchitectureDepth = "limited" | "full";
+
+export type ArchitectureAnalysisInput = {
+  repo: string;
+  depth: ArchitectureDepth;
+  folders: Array<{
+    name: string;
+    files: Array<{ filename: string; summary: string }>;
+  }>;
+  recentCommits: string[];
+  allowedFiles: string[];
+};
+
+export type ArchitectureAnalysisResult = {
+  summary: string;
+  stack: string[];
+  modules: Array<{
+    name: string;
+    role: string;
+    keyFiles: string[];
+  }>;
+  dependencies: Array<{
+    from: string;
+    to: string;
+    note: string;
+  }>;
+  auth: string;
+  apis: string[];
+  data: string;
+  risks: Array<{
+    area: string;
+    severity: "low" | "medium" | "high";
+    why: string;
+    githubIssueNumber?: number | null;
+    githubIssueUrl?: string | null;
+  }>;
+  testing: string;
+  infra: string;
+};
+
+export async function generateArchitectureAnalysis(
+  input: ArchitectureAnalysisInput,
+): Promise<ArchitectureAnalysisResult> {
+  const moduleCap = input.depth === "full" ? 12 : 6;
+  const depCap = input.depth === "full" ? 14 : 6;
+  const riskCap = input.depth === "full" ? 8 : 4;
+
+  const fallback: ArchitectureAnalysisResult = {
+    summary:
+      "This repository appears to be a software project. Open the indexed modules below to explore structure.",
+    stack: [],
+    modules: input.folders.slice(0, moduleCap).map((folder) => ({
+      name: folder.name,
+      role: `Code under ${folder.name}/`,
+      keyFiles: folder.files.map((f) => f.filename).slice(0, 3),
+    })),
+    dependencies: [],
+    auth: "Authentication patterns were not clearly identified from indexed files.",
+    apis: [],
+    data: "Data/storage layer was not clearly identified from indexed files.",
+    risks: [],
+    testing:
+      input.depth === "full"
+        ? "Test coverage could not be inferred confidently from the index."
+        : "",
+    infra:
+      input.depth === "full"
+        ? "Infrastructure details were not clearly identified."
+        : "",
+  };
+
+  const allowed = input.allowedFiles.join("\n");
+  const folderSketch = input.folders
+    .map(
+      (folder) =>
+        `- ${folder.name}\n${folder.files
+          .map((file) => `  - ${file.filename}: ${file.summary}`)
+          .join("\n")}`,
+    )
+    .join("\n");
+
+  try {
+    const response = await withRetry(() =>
+      model.generateContent([
+        `You are a senior engineer mapping a codebase architecture for other developers.
+Return valid JSON with this exact shape:
+{
+  "summary": "2-4 sentence architecture summary",
+  "stack": ["React", "Postgres"],
+  "modules": [{ "name": "auth", "role": "what this module does", "keyFiles": ["path/from/allowed"] }],
+  "dependencies": [{ "from": "moduleA", "to": "moduleB", "note": "why they couple" }],
+  "auth": "how auth works, or unknown",
+  "apis": ["route or API surface"],
+  "data": "database/storage notes",
+  "risks": [{ "area": "billing", "severity": "low"|"medium"|"high", "why": "short reason" }],
+  "testing": "test strategy notes",
+  "infra": "deploy/hosting notes"
+}
+
+Rules:
+- keyFiles MUST be copied exactly from the allowed file list. Never invent paths.
+- Prefer real top-level / feature module names from the folder sketch.
+- Keep text short and practical.
+- Depth mode: ${input.depth}
+${
+  input.depth === "limited"
+    ? `- Limited mode: max ${moduleCap} modules, max ${depCap} dependencies, max ${riskCap} risks. Keep testing/infra empty strings if unsure.`
+    : `- Full mode: up to ${moduleCap} modules, ${depCap} dependencies, ${riskCap} risks. Fill testing and infra when possible.`
+}
+
+Repository: ${input.repo}
+Allowed files:
+${allowed}
+
+Folder sketch:
+${folderSketch}
+
+Recent commits:
+${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
+`,
+      ]),
+    );
+
+    const parsed = parseJsonObject<ArchitectureAnalysisResult>(
+      response.response.text(),
+    );
+    if (!parsed?.summary) return fallback;
+
+    const allowedSet = new Set(input.allowedFiles);
+    const modules = Array.isArray(parsed.modules)
+      ? parsed.modules.slice(0, moduleCap).map((mod) => ({
+          name: String(mod.name || "module"),
+          role: String(mod.role || ""),
+          keyFiles: (mod.keyFiles ?? [])
+            .filter((file) => allowedSet.has(file))
+            .slice(0, 4),
+        }))
+      : fallback.modules;
+
+    const dependencies = Array.isArray(parsed.dependencies)
+      ? parsed.dependencies.slice(0, depCap).map((dep) => ({
+          from: String(dep.from || ""),
+          to: String(dep.to || ""),
+          note: String(dep.note || ""),
+        }))
+      : [];
+
+    const risks = Array.isArray(parsed.risks)
+      ? parsed.risks.slice(0, riskCap).map((risk) => ({
+          area: String(risk.area || "area"),
+          severity:
+            risk.severity === "high" || risk.severity === "medium"
+              ? risk.severity
+              : ("low" as const),
+          why: String(risk.why || ""),
+        }))
+      : [];
+
+    return {
+      summary: String(parsed.summary),
+      stack: Array.isArray(parsed.stack)
+        ? parsed.stack.map((s) => String(s)).slice(0, 12)
+        : [],
+      modules: modules.filter((m) => m.name),
+      dependencies: dependencies.filter((d) => d.from && d.to),
+      auth: String(parsed.auth || fallback.auth),
+      apis: Array.isArray(parsed.apis)
+        ? parsed.apis.map((a) => String(a)).slice(0, input.depth === "full" ? 12 : 6)
+        : [],
+      data: String(parsed.data || fallback.data),
+      risks,
+      testing:
+        input.depth === "full"
+          ? String(parsed.testing || fallback.testing)
+          : String(parsed.testing || ""),
+      infra:
+        input.depth === "full"
+          ? String(parsed.infra || fallback.infra)
+          : String(parsed.infra || ""),
+    };
+  } catch (error) {
+    console.error("Failed to generate architecture analysis:", error);
+    return fallback;
+  }
+}
+
 export async function summariseCode(doc: Document) {
   console.log("getting summary for", doc.metadata.source);
   const code = doc.pageContent.slice(0, 10000);

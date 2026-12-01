@@ -2,6 +2,7 @@ import type { CreditReason, PlanTier } from "@prisma/client";
 
 import {
   AI_CREDIT_COSTS,
+  architectureCostForAccess,
   getPlanEntitlements,
   indexCost,
   overviewCostForDepth,
@@ -19,7 +20,13 @@ export const CREDIT_COSTS = {
   DIGEST: AI_CREDIT_COSTS.DIGEST,
 } as const;
 
-export { indexCost, qaCostForDepth, overviewCostForDepth, AI_CREDIT_COSTS };
+export {
+  indexCost,
+  qaCostForDepth,
+  overviewCostForDepth,
+  architectureCostForAccess,
+  AI_CREDIT_COSTS,
+};
 
 export class InsufficientCreditsError extends Error {
   constructor(

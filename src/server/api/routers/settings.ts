@@ -91,17 +91,29 @@ export const settingsRouter = createTRPCRouter({
       const day = String(d.getDate()).padStart(2, "0");
       return `${y}-${m}-${day}`;
     };
-    const since = new Date();
-    since.setHours(0, 0, 0, 0);
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const startOfMonth = new Date(
+      startOfToday.getFullYear(),
+      startOfToday.getMonth(),
+      1,
+    );
+
+    const since = new Date(startOfToday);
     since.setDate(since.getDate() - (days - 1));
+
+    const monthStart =
+      startOfMonth.getTime() < since.getTime() ? startOfMonth : since;
 
     const spendRows = await ctx.db.creditTransaction.findMany({
       where: {
         userId,
-        createdAt: { gte: since },
+        createdAt: { gte: monthStart },
         amount: { lt: 0 },
       },
-      select: { createdAt: true, amount: true },
+      select: { createdAt: true, amount: true, reason: true },
       orderBy: { createdAt: "asc" },
     });
 
@@ -111,18 +123,62 @@ export const settingsRouter = createTRPCRouter({
       day.setDate(since.getDate() + i);
       spendByDayMap.set(dayKey(day), 0);
     }
+
+    let spentToday = 0;
+    let requestsToday = 0;
+    let spentThisMonth = 0;
+    let requestsThisMonth = 0;
+    const byReason = new Map<
+      string,
+      { reason: string; requests: number; credits: number }
+    >();
+
     for (const row of spendRows) {
+      const spent = Math.abs(row.amount);
       const key = dayKey(row.createdAt);
-      if (!spendByDayMap.has(key)) continue;
-      spendByDayMap.set(
-        key,
-        (spendByDayMap.get(key) ?? 0) + Math.abs(row.amount),
-      );
+      if (spendByDayMap.has(key)) {
+        spendByDayMap.set(key, (spendByDayMap.get(key) ?? 0) + spent);
+      }
+
+      if (row.createdAt >= startOfMonth) {
+        spentThisMonth += spent;
+        requestsThisMonth += 1;
+      }
+      if (row.createdAt >= startOfToday) {
+        spentToday += spent;
+        requestsToday += 1;
+      }
+
+      if (row.createdAt >= since) {
+        const current = byReason.get(row.reason) ?? {
+          reason: row.reason,
+          requests: 0,
+          credits: 0,
+        };
+        current.requests += 1;
+        current.credits += spent;
+        byReason.set(row.reason, current);
+      }
     }
+
     const spendByDay = [...spendByDayMap.entries()].map(([date, spent]) => ({
       date,
       spent,
     }));
+
+    const spendByOperation = [...byReason.values()]
+      .map((row) => ({
+        ...row,
+        avgCredits:
+          row.requests > 0 ? Math.round(row.credits / row.requests) : 0,
+      }))
+      .sort((a, b) => b.credits - a.credits);
+
+    const spentLast14Days = spendByDay.reduce((sum, d) => sum + d.spent, 0);
+    const requestsLast14Days = spendByOperation.reduce(
+      (sum, row) => sum + row.requests,
+      0,
+    );
 
     return {
       balance: billing.balance,
@@ -131,6 +187,19 @@ export const settingsRouter = createTRPCRouter({
       entitlements: billing.entitlements,
       transactions,
       spendByDay,
+      costDashboard: {
+        spentToday,
+        requestsToday,
+        spentThisMonth,
+        requestsThisMonth,
+        spentLast14Days,
+        requestsLast14Days,
+        avgCreditsPerRequest:
+          requestsLast14Days > 0
+            ? Math.round(spentLast14Days / requestsLast14Days)
+            : 0,
+        spendByOperation,
+      },
     };
   }),
 

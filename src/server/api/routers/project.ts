@@ -22,11 +22,13 @@ import {
   postPullRequestDigestComment,
 } from "@/lib/github-prs";
 import {
+  buildArchitectureRiskIssueBody,
   buildMeetingIssueBody,
   createGithubIssueFromChapter,
 } from "@/lib/github-issues";
 import {
   AI_CREDIT_COSTS,
+  architectureCostForAccess,
   overviewCostForDepth,
   refundCredits,
   resolveProjectOwnerPlan,
@@ -36,10 +38,14 @@ import {
   PlanForbiddenError,
   getPlanEntitlements,
   planAllows,
+  planDisplayLabel,
+  requiredPlanForFeature,
 } from "@/lib/plans";
 import {
+  generateArchitectureAnalysis,
   generateProjectOverview,
   summariseChangelog,
+  type ArchitectureAnalysisResult,
 } from "@/lib/gemini";
 import {
   allowedFilenames,
@@ -967,6 +973,171 @@ export const projectRouter = createTRPCRouter({
       }
     }),
 
+  getArchitecture: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const project = membership.project;
+      const actor = await ctx.db.user.findUnique({
+        where: { id: ctx.user.userId! },
+        select: { plan: true },
+      });
+      const entitlements = getPlanEntitlements(actor?.plan);
+      const allowed = planAllows(entitlements.architecture);
+
+      return {
+        allowed,
+        depth: entitlements.architecture === true ? "full" : "limited",
+        requiredPlan: requiredPlanForFeature("architecture"),
+        requiredPlanLabel: planDisplayLabel(
+          requiredPlanForFeature("architecture"),
+        ),
+        architecture: allowed
+          ? ((project as typeof project & {
+              architecture?: ArchitectureAnalysisResult | null;
+            }).architecture ?? null)
+          : null,
+        architectureGeneratedAt: (
+          project as typeof project & {
+            architectureGeneratedAt?: Date | null;
+          }
+        ).architectureGeneratedAt ?? null,
+        architectureCommitSha: (
+          project as typeof project & {
+            architectureCommitSha?: string | null;
+          }
+        ).architectureCommitSha ?? null,
+        lastIndexedCommitSha: project.lastIndexedCommitSha,
+        stale: Boolean(
+          (project as { architecture?: unknown }).architecture &&
+            project.lastIndexedCommitSha &&
+            (project as { architectureCommitSha?: string | null })
+              .architectureCommitSha &&
+            (project as { architectureCommitSha?: string | null })
+              .architectureCommitSha !== project.lastIndexedCommitSha,
+        ),
+      };
+    }),
+
+  generateArchitecture: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const project = membership.project;
+      const branch =
+        project.activeBranch ?? project.defaultBranch ?? "HEAD";
+
+      const actor = await ctx.db.user.findUnique({
+        where: { id: ctx.user.userId! },
+        select: { plan: true },
+      });
+      const entitlements = getPlanEntitlements(actor?.plan);
+      if (!planAllows(entitlements.architecture)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: new PlanForbiddenError(
+            "Architecture analysis",
+            planDisplayLabel(requiredPlanForFeature("architecture")),
+          ).message,
+        });
+      }
+
+      const depth =
+        entitlements.architecture === true ? ("full" as const) : ("limited" as const);
+      const cost = architectureCostForAccess(entitlements.architecture);
+      if (cost <= 0) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: new PlanForbiddenError(
+            "Architecture analysis",
+            planDisplayLabel(requiredPlanForFeature("architecture")),
+          ).message,
+        });
+      }
+
+      const sketch = await buildFolderSketch(
+        project.id,
+        branch === "HEAD" ? undefined : branch,
+      );
+      if (!sketch.files.length) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "Index the repository first so Gitwork has code context for architecture analysis.",
+        });
+      }
+
+      await spendCredits({
+        userId: ctx.user.userId!,
+        amount: cost,
+        reason: "ARCHITECTURE",
+        projectId: input.projectId,
+      });
+
+      try {
+        const recentCommits = await ctx.db.commit.findMany({
+          where: { projectId: project.id },
+          orderBy: { commitDate: "desc" },
+          take: 10,
+          select: { commitMessage: true },
+        });
+        const allowed = allowedFilenames({
+          readme: null,
+          contributing: null,
+          setupFile: null,
+          sketchFiles: sketch.files,
+        });
+        const { cleaned } = parseGithubUrl(project.githubUrl);
+        const architecture = await generateArchitectureAnalysis({
+          repo: cleaned,
+          depth,
+          folders: sketch.folders.map((folder) => ({
+            name: folder.name,
+            files: folder.files.map((file) => ({
+              filename: file.filename,
+              summary: file.summary,
+            })),
+          })),
+          recentCommits: recentCommits.map(
+            (commit) => commit.commitMessage.split("\n")[0] ?? "",
+          ),
+          allowedFiles: [...allowed],
+        });
+
+        await ctx.db.project.update({
+          where: { id: project.id },
+          data: {
+            architecture,
+            architectureGeneratedAt: new Date(),
+            architectureCommitSha: project.lastIndexedCommitSha,
+          },
+        });
+
+        return {
+          architecture,
+          architectureGeneratedAt: new Date(),
+          architectureCommitSha: project.lastIndexedCommitSha,
+          depth,
+          stale: false,
+        };
+      } catch (error) {
+        await refundCredits({
+          userId: ctx.user.userId!,
+          amount: cost,
+          projectId: input.projectId,
+        }).catch(() => undefined);
+        throw error;
+      }
+    }),
+
   syncCommits: protectedProcedure
     .input(z.object({ projectId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
@@ -1279,6 +1450,118 @@ export const projectRouter = createTRPCRouter({
       }
 
       return meeting;
+    }),
+
+  createGithubIssueFromArchitectureRisk: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        riskIndex: z.number().int().min(0),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const project = membership.project;
+
+      const actor = await ctx.db.user.findUnique({
+        where: { id: ctx.user.userId! },
+        select: { plan: true },
+      });
+      if (!planAllows(getPlanEntitlements(actor?.plan).architecture)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: new PlanForbiddenError(
+            "Architecture analysis",
+            planDisplayLabel(requiredPlanForFeature("architecture")),
+          ).message,
+        });
+      }
+
+      const architecture = (project.architecture ??
+        null) as ArchitectureAnalysisResult | null;
+      if (!architecture?.risks?.length) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Generate architecture analysis first.",
+        });
+      }
+
+      const risk = architecture.risks[input.riskIndex];
+      if (!risk) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Risk item not found.",
+        });
+      }
+
+      if (risk.severity !== "high" && risk.severity !== "medium") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Only medium and high risks can be opened as GitHub issues.",
+        });
+      }
+
+      if (risk.githubIssueUrl && risk.githubIssueNumber != null) {
+        return {
+          number: risk.githubIssueNumber,
+          url: risk.githubIssueUrl,
+          alreadyCreated: true as const,
+        };
+      }
+
+      const relatedFiles =
+        architecture.modules
+          ?.flatMap((mod) => mod.keyFiles ?? [])
+          .filter(Boolean)
+          .slice(0, 8) ?? [];
+
+      const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      const title = `[Architecture] ${risk.area}`.slice(0, 120);
+      const body = buildArchitectureRiskIssueBody({
+        area: risk.area,
+        severity: risk.severity,
+        why: risk.why,
+        projectName: project.name,
+        summary: architecture.summary,
+        keyFiles: relatedFiles,
+      });
+
+      const created = await createGithubIssueFromChapter({
+        token: githubToken,
+        githubUrl: project.githubUrl,
+        title,
+        body,
+      });
+
+      const nextRisks = architecture.risks.map((item, index) =>
+        index === input.riskIndex
+          ? {
+              ...item,
+              githubIssueNumber: created.number,
+              githubIssueUrl: created.url,
+            }
+          : item,
+      );
+
+      await ctx.db.project.update({
+        where: { id: project.id },
+        data: {
+          architecture: {
+            ...architecture,
+            risks: nextRisks,
+          },
+        },
+      });
+
+      return {
+        number: created.number,
+        url: created.url,
+        alreadyCreated: false as const,
+      };
     }),
 
   createGithubIssueFromMeetingIssue: protectedProcedure

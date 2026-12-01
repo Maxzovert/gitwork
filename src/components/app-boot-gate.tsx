@@ -9,6 +9,7 @@ const WORKSPACE_ROUTES = [
   "/dashboard",
   "/overview",
   "/qa",
+  "/architecture",
   "/meetings",
   "/pr-digests",
   "/releases",

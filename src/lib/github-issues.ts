@@ -47,3 +47,41 @@ export function buildMeetingIssueBody(params: {
 
   return lines.join("\n");
 }
+
+export function buildArchitectureRiskIssueBody(params: {
+  area: string;
+  severity: "low" | "medium" | "high";
+  why: string;
+  projectName: string;
+  summary?: string;
+  keyFiles?: string[];
+}) {
+  const appUrl = getAppUrl();
+  const lines = [
+    `## Architecture risk: ${params.area}`,
+    "",
+    params.why.trim(),
+    "",
+    `**Severity:** ${params.severity}`,
+    `**Project:** ${params.projectName}`,
+  ];
+
+  if (params.summary?.trim()) {
+    lines.push("", "### Context", params.summary.trim());
+  }
+
+  if (params.keyFiles?.length) {
+    lines.push("", "### Related files");
+    for (const file of params.keyFiles) {
+      lines.push(`- \`${file}\``);
+    }
+  }
+
+  lines.push(
+    "",
+    "---",
+    `Created from [Gitwork Architecture](${appUrl}/architecture).`,
+  );
+
+  return lines.join("\n");
+}

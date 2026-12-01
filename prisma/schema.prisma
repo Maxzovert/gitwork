@@ -38,6 +38,7 @@ enum CreditReason {
     QA
     INDEX
     OVERVIEW
+    ARCHITECTURE
     MEETING
     DIGEST
     CHANGELOG
@@ -199,6 +200,10 @@ model Project {
     overview             Json?
     overviewGeneratedAt  DateTime?
     overviewCommitSha    String?
+
+    architecture            Json?
+    architectureGeneratedAt DateTime?
+    architectureCommitSha   String?
 
     deletedAt DateTime?
 

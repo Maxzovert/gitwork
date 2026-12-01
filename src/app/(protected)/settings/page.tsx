@@ -15,11 +15,10 @@ import { toast } from "sonner";
 
 import { api } from "@/trpc/react";
 import { Button } from "@/components/ui/button";
+import { AiCostDashboard } from "@/components/ai-cost-dashboard";
 import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
-import { CreditSpendChart } from "@/components/credit-spend-chart";
 import { DeleteProjectDialog } from "@/components/delete-project-dialog";
 import { Input } from "@/components/ui/input";
-import { PageHeader } from "@/components/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeSelect } from "@/components/ui/theme-select";
 import { GithubTokenGuide } from "@/components/github-token-guide";
@@ -290,11 +289,6 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Settings"
-        description="Plan, notifications, API tokens, and project controls."
-      />
-
       <div
         role="tablist"
         aria-label="Settings sections"
@@ -379,9 +373,16 @@ export default function SettingsPage() {
 
           <div className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
             {creditsLoading ? (
-              <Skeleton className="h-36 w-full" />
+              <div className="space-y-3">
+                <Skeleton className="h-8 w-48" />
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-36 w-full" />
+              </div>
             ) : (
-              <CreditSpendChart data={credits?.spendByDay ?? []} />
+              <AiCostDashboard
+                spendByDay={credits?.spendByDay ?? []}
+                dashboard={credits?.costDashboard}
+              />
             )}
           </div>
 

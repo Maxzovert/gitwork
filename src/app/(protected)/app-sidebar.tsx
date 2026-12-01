@@ -12,6 +12,7 @@ import {
   GitPullRequestArrow,
   LayoutDashboard,
   Lock,
+  Network,
   Presentation,
   Settings,
   Tag,
@@ -71,6 +72,12 @@ function Appsidebar() {
     { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, locked: false },
     { title: "Overview", url: "/overview", icon: BookOpen, locked: false },
     { title: "Q&A", url: "/qa", icon: Bot, locked: false },
+    {
+      title: "Architecture",
+      url: "/architecture",
+      icon: Network,
+      locked: entitlements ? !planAllows(entitlements.architecture) : false,
+    },
     {
       title: "Meetings",
       url: "/meetings",
