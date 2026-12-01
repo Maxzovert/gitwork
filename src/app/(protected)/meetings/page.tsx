@@ -34,7 +34,7 @@ const MeetingsPage = () => {
     <div className="space-y-8">
       <PageHeader
         title="Meetings"
-        description="Upload recordings and review AI-extracted issues. History is shared with your team."
+        description="Upload Zoom/Meet/Teams video or audio. Gitwork transcribes and extracts issues for your team."
       />
 
       {isFetched && !meetingsAllowed ? (

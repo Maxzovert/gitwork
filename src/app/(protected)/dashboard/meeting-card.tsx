@@ -48,13 +48,26 @@ const MeetingCard = ({ className }: MeetingCardProps) => {
 
   const { getRootProps, getInputProps, open } = useDropzone({
     accept: {
-      "audio/*": [".mp3", ".wav", ".m4a", ".ogg", ".webm"],
+      "audio/*": [".mp3", ".wav", ".m4a", ".ogg", ".webm", ".aac"],
+      "video/*": [".mp4", ".webm", ".mov", ".mkv", ".m4v"],
     },
     multiple: false,
-    maxSize: 50_000_000,
+    // Meeting recordings are usually video; Cloudinary/AssemblyAI pull audio from them.
+    maxSize: 200_000_000,
     noClick: true,
-    onDrop: async (acceptedFiles) => {
+    onDrop: async (acceptedFiles, fileRejections) => {
       if (!project) return;
+      if (fileRejections.length) {
+        const tooBig = fileRejections.some((r) =>
+          r.errors.some((e) => e.code === "file-too-large"),
+        );
+        toast.error(
+          tooBig
+            ? "File is too large (max 200MB). Export a shorter clip or compress the recording."
+            : "Unsupported file. Use MP4/MOV/WebM video or MP3/WAV/M4A audio.",
+        );
+        return;
+      }
       setIsUploading(true);
       const file = acceptedFiles[0];
       if (!file) return;
@@ -86,8 +99,10 @@ const MeetingCard = ({ className }: MeetingCardProps) => {
             },
           },
         );
-      } catch {
-        toast.error("Failed to upload meeting");
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Failed to upload meeting",
+        );
       } finally {
         setIsUploading(false);
       }
@@ -122,8 +137,9 @@ const MeetingCard = ({ className }: MeetingCardProps) => {
           <h3 className="font-display mt-3 text-base tracking-[-0.02em] text-[#141413]">
             Upload a meeting
           </h3>
-          <p className="mt-1.5 max-w-[220px] text-center text-sm leading-relaxed text-[#696969]">
-            Drop audio here. Gitwork extracts issues automatically.
+          <p className="mt-1.5 max-w-[260px] text-center text-sm leading-relaxed text-[#696969]">
+            Drop Zoom/Meet/Teams video (MP4, MOV, WebM) or audio. We
+            transcribe it and extract issues.
           </p>
           <div className="mt-4">
             <Button

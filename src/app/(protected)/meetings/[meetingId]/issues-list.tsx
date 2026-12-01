@@ -256,6 +256,19 @@ const IssueList = ({ meetingId }: Props) => {
         />
       </div>
 
+      {meeting.meetingUrl ? (
+        <div className="overflow-hidden rounded-2xl border border-[#d1cdc7] bg-[#141413]">
+          <video
+            controls
+            preload="metadata"
+            className="aspect-video max-h-[420px] w-full bg-black"
+            src={meeting.meetingUrl}
+          >
+            Your browser does not support video playback.
+          </video>
+        </div>
+      ) : null}
+
       {meeting.issues.length === 0 ? (
         <EmptyState
           icon={ListTodo}

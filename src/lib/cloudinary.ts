@@ -21,7 +21,7 @@ export async function uploadFile(
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    // Audio is treated as "video" by Cloudinary
+    // Meeting audio + video both use Cloudinary's video upload endpoint.
     xhr.open(
       "POST",
       `https://api.cloudinary.com/v1_1/${cloudName}/video/upload`,
