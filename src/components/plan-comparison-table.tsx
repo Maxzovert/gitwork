@@ -3,7 +3,9 @@
 import Link from "next/link";
 import type { PlanTier } from "@prisma/client";
 
+import type { BillingCurrency } from "@/lib/billing-currency";
 import {
+  getPlanColumns,
   PLAN_CARD_HIGHLIGHTS,
   PLAN_COLUMNS,
   PLAN_TABLE_ROWS,
@@ -23,6 +25,8 @@ type PlanComparisonTableProps = {
   /** Card grid for dialogs / narrow widths */
   layout?: "table" | "cards";
   selecting?: boolean;
+  /** Overrides static PLAN_COLUMNS prices (from profile country). */
+  currency?: BillingCurrency;
 };
 
 function normalizePlan(plan?: PlanTier | string | null): PlanTier | null {
@@ -38,14 +42,16 @@ export function PlanComparisonTable({
   compact = false,
   layout = "table",
   selecting = false,
+  currency,
 }: PlanComparisonTableProps) {
   const normalized = normalizePlan(currentPlan);
+  const columns = currency ? getPlanColumns(currency) : PLAN_COLUMNS;
 
   if (layout === "cards") {
     return (
       <div className={cn("w-full", className)}>
         <div className="grid gap-3 sm:grid-cols-3">
-          {PLAN_COLUMNS.map((col) => {
+          {columns.map((col) => {
             const isCurrent = normalized === col.id;
             const highlights = PLAN_CARD_HIGHLIGHTS[col.id];
             return (
@@ -187,7 +193,7 @@ export function PlanComparisonTable({
               >
                 Feature
               </th>
-              {PLAN_COLUMNS.map((col) => {
+              {columns.map((col) => {
                 const isCurrent = normalized === col.id;
                 return (
                   <th
@@ -265,7 +271,7 @@ export function PlanComparisonTable({
                 >
                   {row.feature}
                 </th>
-                {PLAN_COLUMNS.map((col) => (
+                {columns.map((col) => (
                   <td
                     key={col.id}
                     className={cn(
@@ -283,7 +289,7 @@ export function PlanComparisonTable({
             <tfoot>
               <tr className="border-t border-[#d1cdc7]">
                 <td className="bg-[#faf8f6] px-3 py-4 sm:px-4" />
-                {PLAN_COLUMNS.map((col) => (
+                {columns.map((col) => (
                   <td key={col.id} className="px-3 py-4 sm:px-4">
                     {variant === "public" ? (
                       <Link

@@ -29,20 +29,21 @@ export const CREDIT_PACKS = [
 
 export type CreditPackId = (typeof CREDIT_PACKS)[number]["id"];
 
-/** Paid plan checkout (entitlements + period credit allotment). */
+/**
+ * Paid plan checkout catalog. Local amounts come from billing-currency.ts
+ * based on the user’s preferred country.
+ */
 export const PLAN_PRODUCTS = [
   {
     id: "pro_30d",
     plan: "BASIC" as const,
     name: "Pro — 30 days",
-    amountCents: 2_900,
     description: `${PLAN_ENTITLEMENTS.BASIC.credits.amount.toLocaleString()} credits / 30 days · 500 files · full Q&A`,
   },
   {
     id: "plus_30d",
     plan: "PRO" as const,
     name: "Plus — 30 days",
-    amountCents: 7_900,
     description: `${PLAN_ENTITLEMENTS.PRO.credits.amount.toLocaleString()} credits / 30 days · 2,000 files · deep Q&A · meetings`,
   },
 ] as const;

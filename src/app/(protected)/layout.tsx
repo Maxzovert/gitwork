@@ -28,7 +28,7 @@ const SidebarLayout = async ({ children }: Props) => {
           <div className="flex min-w-0 flex-1 flex-col">
             <AppTopBar />
             <main className="relative flex-1 overflow-y-auto">
-              <div className="relative mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+              <div className="relative w-full max-w-6xl px-4 py-6 sm:px-5 sm:py-7 lg:px-6">
                 {children}
               </div>
             </main>

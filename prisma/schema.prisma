@@ -107,6 +107,9 @@ model User {
     /// bcrypt hash for DEMO (and admin-seeded password) accounts.
     passwordHash String?
 
+    /// ISO 3166-1 alpha-2. Drives billing currency (null → detect / USD default).
+    preferredCountry String? @db.VarChar(2)
+
     userToProjects     userToProject[]
     questionsAsked     Question[]
     questionThreads    QuestionThread[]

@@ -2,12 +2,22 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import type { PrismaClient } from "@prisma/client";
 
+import {
+  BILLING_COUNTRIES,
+  currencyFromCountry,
+  normalizeCountryCode,
+} from "@/lib/billing-currency";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
 import {
   decryptSecret,
   encryptSecret,
   tokenLastFour,
 } from "@/lib/token-crypto";
+
+const countryCodes = BILLING_COUNTRIES.map((c) => c.code) as [
+  string,
+  ...string[],
+];
 
 const notificationSchema = z.object({
   emailNotifications: z.boolean(),
@@ -46,24 +56,67 @@ export const settingsRouter = createTRPCRouter({
         lastName: true,
         imageUrl: true,
         githubUserId: true,
+        auth0Sub: true,
+        accountType: true,
         credits: true,
         plan: true,
+        preferredCountry: true,
       },
     });
     if (!user) return null;
     const name =
       [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
+    const preferredCountry = normalizeCountryCode(user.preferredCountry);
+    const authProviders: string[] = [];
+    if (user.auth0Sub) authProviders.push("Auth0");
+    if (user.githubUserId) authProviders.push("GitHub");
+    if (user.accountType === "DEMO") authProviders.push("Demo");
     return {
       id: user.id,
       email: user.emailAdress,
+      firstName: user.firstName,
+      lastName: user.lastName,
       name,
       picture: user.imageUrl,
       githubUserId: user.githubUserId,
+      accountType: user.accountType,
+      authProviders,
+      /** Name/email/avatar sync from the identity provider — not editable here. */
+      profileEditable: false,
       credits: billing.balance,
       plan: billing.plan,
       creditPeriodEndsAt: billing.creditPeriodEndsAt,
+      preferredCountry,
+      billingCurrency: currencyFromCountry(preferredCountry),
+      countries: BILLING_COUNTRIES,
     };
   }),
+
+  updateProfile: protectedProcedure
+    .input(
+      z.object({
+        preferredCountry: z.enum(countryCodes),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.user.userId!;
+      const preferredCountry = normalizeCountryCode(input.preferredCountry);
+      if (!preferredCountry) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Unsupported country",
+        });
+      }
+      const user = await ctx.db.user.update({
+        where: { id: userId },
+        data: { preferredCountry },
+        select: { preferredCountry: true },
+      });
+      return {
+        preferredCountry: user.preferredCountry,
+        billingCurrency: currencyFromCountry(user.preferredCountry),
+      };
+    }),
 
   getCredits: protectedProcedure.query(async ({ ctx }) => {
     const userId = ctx.user.userId!;

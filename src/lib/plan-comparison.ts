@@ -1,3 +1,7 @@
+import {
+  type BillingCurrency,
+  priceLabelForPlan,
+} from "@/lib/billing-currency";
 import { PLAN_ENTITLEMENTS, type FeatureAccess } from "@/lib/plans";
 import type { PlanTier } from "@prisma/client";
 
@@ -11,17 +15,6 @@ function capitalize(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function priceForPlan(plan: PlanTier) {
-  if (plan === "FREE") {
-    return { priceLabel: "₹0", cadence: "forever" };
-  }
-  // Marketing labels from product strategy (INR). Checkout may still use Stripe USD until localized.
-  if (plan === "BASIC") {
-    return { priceLabel: "₹599", cadence: "/ 30 days" };
-  }
-  return { priceLabel: "₹1,299", cadence: "/ 30 days" };
-}
-
 export type PlanColumn = {
   id: PlanTier;
   label: string;
@@ -33,27 +26,32 @@ export type PlanColumn = {
   ctaHref: string;
 };
 
-export const PLAN_COLUMNS: PlanColumn[] = (
-  ["FREE", "BASIC", "PRO"] as const
-).map((id) => {
-  const ent = PLAN_ENTITLEMENTS[id];
-  const price = priceForPlan(id);
-  return {
-    id,
-    label: ent.label,
-    priceLabel: price.priceLabel,
-    cadence: price.cadence,
-    highlight: id === "PRO",
-    tagline:
-      id === "FREE"
-        ? "Explore your codebase"
-        : id === "BASIC"
-          ? "Understand your codebase"
-          : "Deeply work with your codebase",
-    ctaLabel: id === "FREE" ? "Start free" : `Choose ${ent.label}`,
-    ctaHref: id === "FREE" ? "/sign-up" : "/settings#credits",
-  };
-});
+export function getPlanColumns(
+  currency: BillingCurrency = "usd",
+): PlanColumn[] {
+  return (["FREE", "BASIC", "PRO"] as const).map((id) => {
+    const ent = PLAN_ENTITLEMENTS[id];
+    const price = priceLabelForPlan(id, currency);
+    return {
+      id,
+      label: ent.label,
+      priceLabel: price.priceLabel,
+      cadence: price.cadence,
+      highlight: id === "PRO",
+      tagline:
+        id === "FREE"
+          ? "Explore your codebase"
+          : id === "BASIC"
+            ? "Understand your codebase"
+            : "Deeply work with your codebase",
+      ctaLabel: id === "FREE" ? "Start free" : `Choose ${ent.label}`,
+      ctaHref: id === "FREE" ? "/sign-up" : "/settings#credits",
+    };
+  });
+}
+
+/** Default columns (USD) for static public pages that don’t pass currency. */
+export const PLAN_COLUMNS: PlanColumn[] = getPlanColumns("usd");
 
 /** Relative AI/indexing throughput marketed in plan comparison. */
 export const PLAN_PROCESSING_SPEED: Record<PlanTier, string> = {

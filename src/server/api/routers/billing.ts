@@ -2,6 +2,12 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getSessionUser } from "@/lib/auth0";
+import {
+  creditPackAmountMinor,
+  currencyFromCountry,
+  formatMoney,
+  planAmountMinor,
+} from "@/lib/billing-currency";
 import { fulfillStripeCheckoutSession } from "@/lib/fulfill-stripe-checkout";
 import { PLAN_ENTITLEMENTS } from "@/lib/plans";
 import {
@@ -15,10 +21,26 @@ import {
 } from "@/lib/stripe";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
 
+async function billingCurrencyForUser(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: { user: { findUnique: (args: any) => Promise<any> } },
+  userId: string,
+) {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { preferredCountry: true },
+  });
+  return currencyFromCountry(
+    user?.preferredCountry as string | null | undefined,
+  );
+}
+
 export const billingRouter = createTRPCRouter({
-  getCatalog: protectedProcedure.query(() => {
+  getCatalog: protectedProcedure.query(async ({ ctx }) => {
+    const currency = await billingCurrencyForUser(ctx.db, ctx.user.userId!);
     return {
       configured: isStripeConfigured(),
+      currency,
       plans: Object.values(PLAN_ENTITLEMENTS).map((plan) => ({
         id: plan.id,
         label: plan.label,
@@ -31,37 +53,51 @@ export const billingRouter = createTRPCRouter({
         meetings: plan.meetings,
         prDigest: plan.prDigest,
       })),
-      planProducts: PLAN_PRODUCTS.map((product) => ({
-        id: product.id,
-        plan: product.plan,
-        name: product.name,
-        amountCents: product.amountCents,
-        description: product.description,
-        priceLabel: `$${(product.amountCents / 100).toFixed(product.amountCents % 100 === 0 ? 0 : 2)}`,
-      })),
-      packs: CREDIT_PACKS.map((pack) => ({
-        id: pack.id,
-        name: pack.name,
-        credits: pack.credits,
-        amountCents: pack.amountCents,
-        description: pack.description,
-        priceLabel: `$${(pack.amountCents / 100).toFixed(pack.amountCents % 100 === 0 ? 0 : 2)}`,
-      })),
+      planProducts: PLAN_PRODUCTS.map((product) => {
+        const amountCents = planAmountMinor(product.id, currency);
+        return {
+          id: product.id,
+          plan: product.plan,
+          name: product.name,
+          amountCents,
+          currency,
+          description: product.description,
+          priceLabel: formatMoney(amountCents, currency),
+        };
+      }),
+      packs: CREDIT_PACKS.map((pack) => {
+        const amountCents = creditPackAmountMinor(pack.id, currency);
+        return {
+          id: pack.id,
+          name: pack.name,
+          credits: pack.credits,
+          amountCents,
+          currency,
+          description: pack.description,
+          priceLabel: formatMoney(amountCents, currency),
+        };
+      }),
     };
   }),
 
   /** @deprecated Prefer getCatalog — kept for older clients. */
-  getPacks: protectedProcedure.query(() => {
+  getPacks: protectedProcedure.query(async ({ ctx }) => {
+    const currency = await billingCurrencyForUser(ctx.db, ctx.user.userId!);
     return {
       configured: isStripeConfigured(),
-      packs: CREDIT_PACKS.map((pack) => ({
-        id: pack.id,
-        name: pack.name,
-        credits: pack.credits,
-        amountCents: pack.amountCents,
-        description: pack.description,
-        priceLabel: `$${(pack.amountCents / 100).toFixed(pack.amountCents % 100 === 0 ? 0 : 2)}`,
-      })),
+      currency,
+      packs: CREDIT_PACKS.map((pack) => {
+        const amountCents = creditPackAmountMinor(pack.id, currency);
+        return {
+          id: pack.id,
+          name: pack.name,
+          credits: pack.credits,
+          amountCents,
+          currency,
+          description: pack.description,
+          priceLabel: formatMoney(amountCents, currency),
+        };
+      }),
     };
   }),
 
@@ -92,6 +128,7 @@ export const billingRouter = createTRPCRouter({
       const email = sessionUser?.email?.trim() || undefined;
       const stripe = getStripe();
       const base = appBaseUrl();
+      const currency = await billingCurrencyForUser(ctx.db, userId);
 
       if (input.kind === "credits") {
         const pack = getCreditPack(input.packId);
@@ -99,6 +136,7 @@ export const billingRouter = createTRPCRouter({
           throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown pack" });
         }
 
+        const unitAmount = creditPackAmountMinor(pack.id, currency);
         const session = await stripe.checkout.sessions.create({
           mode: "payment",
           customer_email: email,
@@ -106,8 +144,8 @@ export const billingRouter = createTRPCRouter({
             {
               quantity: 1,
               price_data: {
-                currency: "usd",
-                unit_amount: pack.amountCents,
+                currency,
+                unit_amount: unitAmount,
                 product_data: {
                   name: `${pack.name} — Gitwork AI credits`,
                   description: pack.description,
@@ -122,6 +160,7 @@ export const billingRouter = createTRPCRouter({
             userId,
             packId: pack.id,
             credits: String(pack.credits),
+            currency,
           },
           client_reference_id: userId,
         });
@@ -140,6 +179,7 @@ export const billingRouter = createTRPCRouter({
         throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown plan" });
       }
 
+      const unitAmount = planAmountMinor(product.id, currency);
       const session = await stripe.checkout.sessions.create({
         mode: "payment",
         customer_email: email,
@@ -147,8 +187,8 @@ export const billingRouter = createTRPCRouter({
           {
             quantity: 1,
             price_data: {
-              currency: "usd",
-              unit_amount: product.amountCents,
+              currency,
+              unit_amount: unitAmount,
               product_data: {
                 name: product.name,
                 description: product.description,
@@ -163,6 +203,7 @@ export const billingRouter = createTRPCRouter({
           userId,
           productId: product.id,
           plan: product.plan,
+          currency,
         },
         client_reference_id: userId,
       });

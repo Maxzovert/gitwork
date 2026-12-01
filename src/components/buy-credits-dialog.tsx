@@ -135,6 +135,7 @@ export function BuyCreditsDialog({
               layout="table"
               variant="credits"
               currentPlan={credits.data?.plan}
+              currency={catalog.data.currency}
               selecting={checkout.isPending}
               onSelectPlan={(plan) => {
                 const productId = plan === "BASIC" ? "pro_30d" : "plus_30d";
