@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getSessionUser } from "@/lib/auth0";
+import { fulfillStripeCheckoutSession } from "@/lib/fulfill-stripe-checkout";
 import { PLAN_ENTITLEMENTS } from "@/lib/plans";
 import {
   CREDIT_PACKS,
@@ -173,5 +174,39 @@ export const billingRouter = createTRPCRouter({
         });
       }
       return { url: session.url, sessionId: session.id };
+    }),
+
+  /**
+   * Dev-friendly fulfillment: when Stripe redirects back with session_id,
+   * apply the purchase without waiting for webhooks (localhost can't receive them).
+   * Idempotent with the webhook path.
+   */
+  confirmCheckoutSession: protectedProcedure
+    .input(z.object({ sessionId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      if (!isStripeConfigured()) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "Stripe is not configured.",
+        });
+      }
+
+      const stripe = getStripe();
+      const session = await stripe.checkout.sessions.retrieve(input.sessionId);
+      const result = await fulfillStripeCheckoutSession(session, {
+        expectedUserId: ctx.user.userId!,
+      });
+
+      if (!result.ok) {
+        const message =
+          result.reason === "not_paid"
+            ? "Payment is not complete yet."
+            : result.reason === "user_mismatch"
+              ? "This checkout belongs to a different account."
+              : "Could not apply this checkout.";
+        throw new TRPCError({ code: "BAD_REQUEST", message });
+      }
+
+      return result;
     }),
 });

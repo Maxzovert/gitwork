@@ -1,6 +1,7 @@
 "use client";
 
 import useProjects from "@/hooks/use-projects";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { api } from "@/trpc/react";
 import Link from "next/link";
 import React from "react";
@@ -9,17 +10,21 @@ import MeetingCard from "../dashboard/meeting-card";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { StatusBadge } from "@/components/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { requiredPlanForFeature } from "@/lib/plans";
 import { toast } from "sonner";
 
 const MeetingsPage = () => {
   const { projectId } = useProjects();
+  const { entitlements, allows, isFetched } = usePlanEntitlements();
+  const meetingsAllowed = allows(entitlements.meetings);
   const { data: meetings, isLoading } = api.project.getMeetings.useQuery(
     { projectId: projectId ?? "" },
     {
       enabled: Boolean(projectId),
-      refetchInterval: 4000,
+      refetchInterval: meetingsAllowed ? 4000 : false,
     },
   );
   const deleteMeeting = api.project.deleteMeeting.useMutation();
@@ -32,7 +37,17 @@ const MeetingsPage = () => {
         description="Upload recordings and review AI-extracted issues. History is shared with your team."
       />
 
-      <MeetingCard className="col-span-full max-w-xl" />
+      {isFetched && !meetingsAllowed ? (
+        <PlanFeatureGate
+          icon={Presentation}
+          title="Meeting insights are on Pro"
+          description="Upload call recordings and get AI-extracted issues, action items, and links back to your repo. Upgrade to unlock meetings."
+          requiredPlan={requiredPlanForFeature("meetings")}
+          className="max-w-xl"
+        />
+      ) : (
+        <MeetingCard className="col-span-full max-w-xl" />
+      )}
 
       <section className="space-y-4">
         <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">

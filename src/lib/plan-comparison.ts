@@ -76,7 +76,7 @@ export const PLAN_CARD_HIGHLIGHTS: Record<PlanTier, string[]> = {
     "Faster indexing, summaries & answers",
     "500 files · full Q&A + snippets",
     "Limited meetings & PR digests",
-    "Unlimited projects · 1 seat",
+    "Unlimited projects · 3 seats",
   ],
   PRO: [
     "150,000 credits / 30 days",

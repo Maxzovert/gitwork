@@ -336,6 +336,11 @@ export async function applyPlanPurchase(params: {
   }
 
   await db.$transaction(async (tx) => {
+    const before = await tx.user.findUniqueOrThrow({
+      where: { id: params.userId },
+      select: { plan: true, credits: true },
+    });
+
     const row = await tx.user.update({
       where: { id: params.userId },
       data: {
@@ -353,6 +358,16 @@ export async function applyPlanPurchase(params: {
         balanceAfter: row.credits,
         reason: "PLAN_ALLOTMENT",
         referenceId: params.referenceId,
+      },
+    });
+
+    await tx.planChange.create({
+      data: {
+        userId: params.userId,
+        fromPlan: before.plan,
+        toPlan: params.plan,
+        reason: "stripe_checkout",
+        periodEndsAt: periodEnd,
       },
     });
   });

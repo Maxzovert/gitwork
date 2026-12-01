@@ -3,6 +3,7 @@
 import React from "react";
 import Image from "next/image";
 import useProjects from "@/hooks/use-projects";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { api } from "@/trpc/react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -16,9 +17,11 @@ import {
 } from "lucide-react";
 import { minidenticon } from "minidenticons";
 import { EmptyState } from "@/components/empty-state";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { ProcessingWaitHint } from "@/components/processing-wait-hint";
+import { nextPlanForMoreCommits, planDisplayLabel } from "@/lib/plans";
 import { toast } from "sonner";
 import { githubCommitUrl, parseGithubUrl } from "@/lib/github-url";
 
@@ -96,6 +99,7 @@ function relativeTime(date: Date | string) {
 
 const CommitLog = () => {
   const { projectId, project } = useProjects();
+  const { plan, entitlements } = usePlanEntitlements();
   const utils = api.useUtils();
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
   const [summarizingHash, setSummarizingHash] = React.useState<string | null>(
@@ -395,6 +399,18 @@ const CommitLog = () => {
           );
         })}
       </ul>
+
+      {commits.length >= entitlements.maxCommitsShown &&
+      nextPlanForMoreCommits(plan) ? (
+        <PlanFeatureGate
+          variant="banner"
+          className="mt-4"
+          title={`Showing ${entitlements.maxCommitsShown} recent commits`}
+          description={`Upgrade to ${planDisplayLabel(nextPlanForMoreCommits(plan))} to see a longer history on the dashboard.`}
+          requiredPlan={nextPlanForMoreCommits(plan)!}
+          ctaLabel="Upgrade to see more"
+        />
+      ) : null}
     </div>
   );
 };

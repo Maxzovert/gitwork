@@ -5,10 +5,13 @@ import React from "react";
 import { useDropzone } from "react-dropzone";
 import { Presentation, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { uploadFile } from "@/lib/cloudinary";
 import { CircularProgressbar, buildStyles } from "react-circular-progressbar";
 import { api } from "@/trpc/react";
 import useProjects from "@/hooks/use-projects";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
+import { requiredPlanForFeature } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useMutation } from "@tanstack/react-query";
@@ -21,6 +24,8 @@ type MeetingCardProps = {
 const MeetingCard = ({ className }: MeetingCardProps) => {
   const router = useRouter();
   const { project } = useProjects();
+  const { entitlements, allows, isFetched } = usePlanEntitlements();
+  const meetingsAllowed = allows(entitlements.meetings);
   const [progress, setProgress] = React.useState(0);
   const [isUploading, setIsUploading] = React.useState(false);
   const uploadMeeting = api.project.uploadMeeting.useMutation();
@@ -88,6 +93,18 @@ const MeetingCard = ({ className }: MeetingCardProps) => {
       }
     },
   });
+
+  if (isFetched && !meetingsAllowed) {
+    return (
+      <PlanFeatureGate
+        icon={Presentation}
+        title="Meetings unlock on Pro"
+        description="Upload recordings and extract issues with AI. Upgrade to start meeting analysis."
+        requiredPlan={requiredPlanForFeature("meetings")}
+        className={cn("h-full min-h-[200px] lg:col-span-2", className)}
+      />
+    );
+  }
 
   return (
     <div

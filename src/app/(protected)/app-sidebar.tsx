@@ -11,6 +11,7 @@ import {
   Coins,
   GitPullRequestArrow,
   LayoutDashboard,
+  Lock,
   Presentation,
   Settings,
   Tag,
@@ -33,6 +34,7 @@ import {
 } from "@/components/ui/sidebar";
 import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
 import { GitworkLogo } from "@/components/gitwork-logo";
+import { planAllows } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { api } from "@/trpc/react";
 
@@ -64,15 +66,31 @@ function Appsidebar() {
       ? credits.data.plan.charAt(0) + credits.data.plan.slice(1).toLowerCase()
       : null);
 
+  const entitlements = credits.data?.entitlements;
   const items = [
-    { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
-    { title: "Overview", url: "/overview", icon: BookOpen },
-    { title: "Q&A", url: "/qa", icon: Bot },
-    { title: "Meetings", url: "/meetings", icon: Presentation },
-    { title: "PR Digests", url: "/pr-digests", icon: GitPullRequestArrow },
-    { title: "Releases", url: "/releases", icon: Tag },
-    { title: "Team", url: "/team", icon: Users },
-    { title: "Settings", url: "/settings", icon: Settings },
+    { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, locked: false },
+    { title: "Overview", url: "/overview", icon: BookOpen, locked: false },
+    { title: "Q&A", url: "/qa", icon: Bot, locked: false },
+    {
+      title: "Meetings",
+      url: "/meetings",
+      icon: Presentation,
+      locked: entitlements ? !planAllows(entitlements.meetings) : false,
+    },
+    {
+      title: "PR Digests",
+      url: "/pr-digests",
+      icon: GitPullRequestArrow,
+      locked: entitlements ? !planAllows(entitlements.prDigest) : false,
+    },
+    { title: "Releases", url: "/releases", icon: Tag, locked: false },
+    {
+      title: "Team",
+      url: "/team",
+      icon: Users,
+      locked: entitlements ? entitlements.seats <= 1 : false,
+    },
+    { title: "Settings", url: "/settings", icon: Settings, locked: false },
   ];
 
   return (
@@ -124,7 +142,15 @@ function Appsidebar() {
                       >
                         <Link href={item.url}>
                           <item.icon />
-                          <span>{item.title}</span>
+                          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <span className="truncate">{item.title}</span>
+                            {item.locked && open ? (
+                              <Lock
+                                className="size-3.5 shrink-0 opacity-60"
+                                aria-label="Upgrade required"
+                              />
+                            ) : null}
+                          </span>
                         </Link>
                       </SidebarMenuButton>
                     </SidebarMenuItem>

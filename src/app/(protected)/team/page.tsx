@@ -14,12 +14,15 @@ import {
 import { toast } from "sonner";
 
 import useProjects from "@/hooks/use-projects";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { api } from "@/trpc/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { Skeleton } from "@/components/ui/skeleton";
+import { requiredPlanForSeats } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 
 function displayName(user: {
@@ -53,6 +56,8 @@ function inviteLinkFromToken(token: string) {
 
 export default function TeamPage() {
   const { project, projectId, projects, setProjectId } = useProjects();
+  const { entitlements, isFetched: planFetched } = usePlanEntitlements();
+  const canInvite = entitlements.seats > 1;
   const utils = api.useUtils();
   const [copied, setCopied] = useState(false);
 
@@ -169,8 +174,16 @@ export default function TeamPage() {
         description={`Invite collaborators to ${project?.name ?? "this project"}. Everyone shares Q&A and meeting history.`}
       />
 
-      {membershipLoading ? (
+      {membershipLoading || !planFetched ? (
         <Skeleton className="h-28 w-full rounded-xl" />
+      ) : isOwner && !canInvite ? (
+        <PlanFeatureGate
+          icon={Users}
+          title="Invite your team on Pro"
+          description={`Your ${entitlements.label} plan includes ${entitlements.seats} seat. Upgrade to Pro for 3 seats (or Plus for 5+) and invite links.`}
+          requiredPlan={requiredPlanForSeats()}
+          ctaLabel="Upgrade for team seats"
+        />
       ) : isOwner ? (
         <section className="space-y-4 rounded-xl border border-[#d1cdc7] bg-[#fcfbfa] p-5">
           <div className="flex items-start gap-3">
@@ -183,7 +196,7 @@ export default function TeamPage() {
               </h2>
               <p className="mt-1 text-sm text-[#696969]">
                 Anyone with this link can join as a member and see shared Q&A and
-                meetings.
+                meetings. {entitlements.seats} seats on {entitlements.label}.
               </p>
             </div>
           </div>

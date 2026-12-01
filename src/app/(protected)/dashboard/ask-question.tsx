@@ -5,7 +5,7 @@ import Image from "next/image";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUser } from "@auth0/nextjs-auth0";
-import { FileCode2, Loader2, Zap } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import useProjects from "@/hooks/use-projects";
@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ThemeSelect } from "@/components/ui/theme-select";
 import { GitworkLogo } from "@/components/gitwork-logo";
-import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import {
   Dialog,
   DialogContent,
@@ -35,44 +35,15 @@ export type { FileReference };
 export { FileReferences };
 
 function FileReferencesUpgradeHint({ className }: { className?: string }) {
-  const [buyOpen, setBuyOpen] = useState(false);
-
   return (
-    <>
-      <div
-        className={cn(
-          "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-dust bg-lifted px-4 py-3",
-          className,
-        )}
-      >
-        <div className="flex min-w-0 items-start gap-2.5">
-          <FileCode2 className="mt-0.5 size-4 shrink-0 text-signal" aria-hidden />
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-ink">
-              Want to see file references?
-            </p>
-            <p className="mt-0.5 text-xs leading-relaxed text-slate">
-              Upgrade to open the exact source files behind each answer.
-            </p>
-          </div>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-8 shrink-0 border-dust"
-          onClick={() => setBuyOpen(true)}
-        >
-          <Zap className="size-3.5 text-signal" />
-          Upgrade plan
-        </Button>
-      </div>
-      <BuyCreditsDialog
-        open={buyOpen}
-        onOpenChange={setBuyOpen}
-        defaultTab="plans"
-      />
-    </>
+    <PlanFeatureGate
+      variant="banner"
+      className={className}
+      title="Want to see file references?"
+      description="Upgrade to Pro to open the exact source files and snippets behind each answer."
+      requiredPlan="BASIC"
+      ctaLabel="Upgrade to see files"
+    />
   );
 }
 

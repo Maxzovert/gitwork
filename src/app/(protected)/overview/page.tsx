@@ -6,9 +6,11 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import useProjects from "@/hooks/use-projects";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { api } from "@/trpc/react";
 import { cn } from "@/lib/utils";
 import {
@@ -26,6 +28,7 @@ function sourceLabel(source?: "docs" | "analysis" | "mixed") {
 
 export default function ProjectOverviewPage() {
   const { project, projectId } = useProjects();
+  const { entitlements } = usePlanEntitlements();
   const [activeFiles, setActiveFiles] = useState<FileReference[] | null>(null);
 
   const utils = api.useUtils();
@@ -238,7 +241,16 @@ export default function ProjectOverviewPage() {
             </ol>
           </section>
 
-          {activeFiles?.length ? (
+          {!entitlements.fileReferences ||
+          overviewQuery.data?.fileReferencesLocked ? (
+            <PlanFeatureGate
+              variant="banner"
+              title="File references are on Pro"
+              description="Upgrade to open the exact source files cited in this overview."
+              requiredPlan="BASIC"
+              ctaLabel="Upgrade to see files"
+            />
+          ) : activeFiles?.length ? (
             <section className="space-y-3">
               <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
                 File references

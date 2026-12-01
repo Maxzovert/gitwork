@@ -140,17 +140,45 @@ export default function SettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [buyOpen, setBuyOpen] = useState(false);
 
+  const confirmCheckout = api.billing.confirmCheckoutSession.useMutation({
+    onSuccess: async (result) => {
+      await Promise.all([
+        utils.settings.getCredits.invalidate(),
+        utils.settings.getProfile.invalidate(),
+      ]);
+      if (result.kind === "plan") {
+        toast.success(
+          result.plan === "BASIC"
+            ? "Pro plan is active"
+            : "Plus plan is active",
+        );
+      } else {
+        toast.success("Credits added to your balance");
+      }
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
   useEffect(() => {
     const creditsParam = searchParams.get("credits");
     if (creditsParam === "success") {
-      toast.success("Payment received — plan and credits update in a moment");
-      void utils.settings.getCredits.invalidate();
-      void utils.settings.getProfile.invalidate();
+      const sessionId = searchParams.get("session_id");
       router.replace("/settings");
+      if (sessionId) {
+        confirmCheckout.mutate({ sessionId });
+      } else {
+        toast.message(
+          "Payment received — refresh if your plan hasn’t updated yet",
+        );
+        void utils.settings.getCredits.invalidate();
+        void utils.settings.getProfile.invalidate();
+      }
     } else if (creditsParam === "cancelled") {
       toast.message("Checkout cancelled");
       router.replace("/settings");
     }
+    // Intentionally omit confirmCheckout from deps — run once per return URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, router, utils.settings.getCredits, utils.settings.getProfile]);
 
   const isOwner = membership?.role === "OWNER";

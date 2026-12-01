@@ -65,7 +65,8 @@ export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
     credits: { amount: 50_000, mode: "period", days: 30 },
     maxFilesPerProject: 500,
     maxCommitsShown: 30,
-    seats: 1,
+    /** Team invites enabled on Pro (Plus still gets more seats). */
+    seats: 3,
     qa: "full",
     fileReferences: true,
     codeSnippets: true,
@@ -111,6 +112,41 @@ export function planAllows(
   if (access === true) return true;
   if (access === "limited" && options?.limitedOk !== false) return true;
   return false;
+}
+
+/** Marketing / error copy label for a tier (BASIC → Pro, PRO → Plus). */
+export function planDisplayLabel(plan: PlanTier | null | undefined) {
+  return getPlanEntitlements(plan).label;
+}
+
+/**
+ * Lowest paid tier that unlocks a FeatureAccess flag
+ * (false → limited/true on BASIC or PRO).
+ */
+export function requiredPlanForFeature(
+  feature: keyof Pick<
+    PlanEntitlements,
+    "prDigest" | "meetings" | "architecture"
+  >,
+): PlanTier {
+  if (planAllows(PLAN_ENTITLEMENTS.BASIC[feature])) return "BASIC";
+  return "PRO";
+}
+
+/** Lowest tier with seats > 1 (team invites). */
+export function requiredPlanForSeats(): PlanTier {
+  if (PLAN_ENTITLEMENTS.BASIC.seats > 1) return "BASIC";
+  return "PRO";
+}
+
+/** Next tier that shows more commits than the current plan. */
+export function nextPlanForMoreCommits(
+  plan: PlanTier | null | undefined,
+): PlanTier | null {
+  const current = getPlanEntitlements(plan).maxCommitsShown;
+  if (PLAN_ENTITLEMENTS.BASIC.maxCommitsShown > current) return "BASIC";
+  if (PLAN_ENTITLEMENTS.PRO.maxCommitsShown > current) return "PRO";
+  return null;
 }
 
 /** AI credit costs — capacity units, not 1-credit-per-question. */

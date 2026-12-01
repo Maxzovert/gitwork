@@ -13,10 +13,13 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
+import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import useProjects from "@/hooks/use-projects";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { api } from "@/trpc/react";
+import { requiredPlanForFeature } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { githubBlobUrl, parseGithubUrl } from "@/lib/github-url";
 
@@ -42,6 +45,8 @@ function RiskBadge({ level }: { level: "low" | "medium" | "high" }) {
 
 export default function PullRequestDigestsPage() {
   const { project, projectId } = useProjects();
+  const { entitlements, allows, isFetched } = usePlanEntitlements();
+  const digestsAllowed = allows(entitlements.prDigest);
   const [postingPr, setPostingPr] = useState<number | null>(null);
   const utils = api.useUtils();
 
@@ -67,7 +72,7 @@ export default function PullRequestDigestsPage() {
   });
 
   const generateDigest = () => {
-    if (!projectId) return;
+    if (!projectId || !digestsAllowed) return;
     digestMutation.mutate({ projectId });
   };
 
@@ -93,21 +98,32 @@ export default function PullRequestDigestsPage() {
         title="PR Digests"
         description="AI summary of open pull requests, risk areas, and what changed in the last 7 days."
         actions={
-          <Button
-            type="button"
-            onClick={generateDigest}
-            disabled={!projectId || isFetching}
-            className="gap-2"
-          >
-            <RefreshCw
-              className={cn("size-4", isFetching && "animate-spin")}
-            />
-            {hasRequested && digestData ? "Refresh digest" : "Generate digest"}
-          </Button>
+          digestsAllowed ? (
+            <Button
+              type="button"
+              onClick={generateDigest}
+              disabled={!projectId || isFetching}
+              className="gap-2"
+            >
+              <RefreshCw
+                className={cn("size-4", isFetching && "animate-spin")}
+              />
+              {hasRequested && digestData
+                ? "Refresh digest"
+                : "Generate digest"}
+            </Button>
+          ) : null
         }
       />
 
-      {!projectId ? (
+      {isFetched && !digestsAllowed ? (
+        <PlanFeatureGate
+          icon={GitPullRequestArrow}
+          title="PR digests need Pro"
+          description="Generate risk-aware summaries of open pull requests and post review comments. Upgrade to unlock digests."
+          requiredPlan={requiredPlanForFeature("prDigest")}
+        />
+      ) : !projectId ? (
         <EmptyState
           icon={GitPullRequestArrow}
           title="Select a project"

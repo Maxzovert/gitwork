@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import type Stripe from "stripe";
 
-import { applyPlanPurchase, grantCredits } from "@/lib/credits";
-import { getCreditPack, getPlanProduct, getStripe } from "@/lib/stripe";
+import { fulfillStripeCheckoutSession } from "@/lib/fulfill-stripe-checkout";
+import { getStripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-  if (!secret) {
-    console.error("[stripe webhook] STRIPE_WEBHOOK_SECRET is not set");
+  if (!secret || !secret.startsWith("whsec_")) {
+    console.error(
+      "[stripe webhook] STRIPE_WEBHOOK_SECRET must be a whsec_… signing secret (from Stripe CLI `stripe listen` or Dashboard → Webhooks). A pk_/sk_ key will not work.",
+    );
     return NextResponse.json(
       { error: "Webhook not configured" },
       { status: 500 },
@@ -34,57 +36,25 @@ export async function POST(req: NextRequest) {
 
   if (event.type === "checkout.session.completed") {
     const session = event.data.object as Stripe.Checkout.Session;
-    if (session.payment_status !== "paid") {
-      return NextResponse.json({ ok: true, skipped: true });
+    const result = await fulfillStripeCheckoutSession(session);
+
+    if (!result.ok) {
+      if (result.reason === "not_paid") {
+        return NextResponse.json({ ok: true, skipped: true });
+      }
+      console.error("[stripe webhook] fulfill failed", result);
+      return NextResponse.json({ error: result.reason }, { status: 400 });
     }
 
-    const userId =
-      session.metadata?.userId || session.client_reference_id || null;
-    if (!userId) {
-      return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+    if (result.kind === "plan") {
+      console.log(
+        `[stripe webhook] applied plan ${result.plan} for ${result.userId}`,
+      );
+    } else {
+      console.log(
+        `[stripe webhook] granted ${result.granted} credits to ${result.userId} (balance ${result.balance})`,
+      );
     }
-
-    const type = session.metadata?.type ?? "credits";
-
-    if (type === "plan") {
-      const productId = session.metadata?.productId;
-      const product = productId ? getPlanProduct(productId) : null;
-      const plan =
-        product?.plan ??
-        (session.metadata?.plan === "PRO" ? "PRO" : "BASIC");
-
-      await applyPlanPurchase({
-        userId,
-        plan,
-        referenceId: session.id,
-      });
-      console.log(`[stripe webhook] applied plan ${plan} for ${userId}`);
-      return NextResponse.json({ received: true });
-    }
-
-    const packId = session.metadata?.packId;
-    const creditsFromMeta = Number(session.metadata?.credits ?? 0);
-    const pack = packId ? getCreditPack(packId) : null;
-    const credits = pack?.credits ?? creditsFromMeta;
-
-    if (!credits || credits <= 0) {
-      console.error("[stripe webhook] missing credits", {
-        sessionId: session.id,
-        metadata: session.metadata,
-      });
-      return NextResponse.json({ error: "Invalid session metadata" }, { status: 400 });
-    }
-
-    const result = await grantCredits({
-      userId,
-      amount: credits,
-      referenceId: session.id,
-      reason: "GRANT",
-    });
-
-    console.log(
-      `[stripe webhook] granted ${result.granted} credits to ${userId} (balance ${result.balance})`,
-    );
   }
 
   return NextResponse.json({ received: true });

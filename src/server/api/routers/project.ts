@@ -328,7 +328,7 @@ export const projectRouter = createTRPCRouter({
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "Team invites require Plus (5+ seats). Upgrade in Settings to share this project.",
+            "Team invites require Pro or Plus. Upgrade in Settings to share this project.",
         });
       }
 
@@ -369,7 +369,7 @@ export const projectRouter = createTRPCRouter({
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "Team invites require Plus (5+ seats). Upgrade in Settings to share this project.",
+            "Team invites require Pro or Plus. Upgrade in Settings to share this project.",
         });
       }
 
@@ -503,7 +503,7 @@ export const projectRouter = createTRPCRouter({
         if (memberCount >= seats) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: `This project's plan allows ${seats} seat${seats === 1 ? "" : "s"}. Upgrade to Plus for more seats.`,
+            message: `This project's plan allows ${seats} seat${seats === 1 ? "" : "s"}. Upgrade for more seats.`,
           });
         }
       }
@@ -744,6 +744,18 @@ export const projectRouter = createTRPCRouter({
         input.projectId,
         ctx.user.userId!,
       );
+
+      const actor = await ctx.db.user.findUnique({
+        where: { id: ctx.user.userId! },
+        select: { plan: true },
+      });
+      if (!planAllows(getPlanEntitlements(actor?.plan).prDigest)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: new PlanForbiddenError("PR digests", "Pro").message,
+        });
+      }
+
       const githubToken = await requireUserGithubToken(ctx.user.userId!);
       const body = buildPullRequestDigestReviewBody({
         title: input.title,
@@ -776,18 +788,42 @@ export const projectRouter = createTRPCRouter({
       );
       const project = membership.project;
 
+      const actor = await ctx.db.user.findUnique({
+        where: { id: ctx.user.userId! },
+        select: { plan: true },
+      });
+      const entitlements = getPlanEntitlements(actor?.plan);
+
+      const rawOverview = (project.overview as (ProjectOverviewJson & {
+        fileReferences?: Array<{
+          filename: string;
+          sourceCode: string;
+          summary: string;
+        }>;
+      }) | null) ?? null;
+
+      let overview = rawOverview;
+      if (overview?.fileReferences?.length) {
+        if (!entitlements.fileReferences) {
+          overview = { ...overview, fileReferences: [] };
+        } else if (!entitlements.codeSnippets) {
+          overview = {
+            ...overview,
+            fileReferences: overview.fileReferences.map((file) => ({
+              ...file,
+              sourceCode: "",
+            })),
+          };
+        }
+      }
+
       return {
-        overview: (project.overview as (ProjectOverviewJson & {
-          fileReferences?: Array<{
-            filename: string;
-            sourceCode: string;
-            summary: string;
-          }>;
-        }) | null) ?? null,
+        overview,
         overviewGeneratedAt: project.overviewGeneratedAt,
         overviewCommitSha: project.overviewCommitSha,
         lastIndexedCommitSha: project.lastIndexedCommitSha,
         lastIndexedAt: project.lastIndexedAt,
+        fileReferencesLocked: !entitlements.fileReferences,
         stale: Boolean(
           project.overview &&
             project.lastIndexedCommitSha &&
@@ -874,21 +910,40 @@ export const projectRouter = createTRPCRouter({
           allowedFiles: [...allowed],
         });
 
-        const fileReferences = resolveOverviewFileReferences(
-          collectCitedFilenames(generated),
-          allowed,
-          [docs.readme, docs.contributing, docs.setupFile].filter(
-            (doc): doc is NonNullable<typeof doc> => Boolean(doc),
-          ),
-          sketch.files,
-        );
+        const fileReferences = entitlements.fileReferences
+          ? resolveOverviewFileReferences(
+              collectCitedFilenames(generated),
+              allowed,
+              [docs.readme, docs.contributing, docs.setupFile].filter(
+                (doc): doc is NonNullable<typeof doc> => Boolean(doc),
+              ),
+              sketch.files,
+            ).map((file) =>
+              entitlements.codeSnippets
+                ? file
+                : { ...file, sourceCode: "" },
+            )
+          : [];
 
         const overview = { ...generated, fileReferences };
 
         await ctx.db.project.update({
           where: { id: project.id },
           data: {
-            overview,
+            // Persist citations for upgrade; free callers still get empty refs above.
+            overview: {
+              ...generated,
+              fileReferences: entitlements.fileReferences
+                ? fileReferences
+                : resolveOverviewFileReferences(
+                    collectCitedFilenames(generated),
+                    allowed,
+                    [docs.readme, docs.contributing, docs.setupFile].filter(
+                      (doc): doc is NonNullable<typeof doc> => Boolean(doc),
+                    ),
+                    sketch.files,
+                  ),
+            },
             overviewGeneratedAt: new Date(),
             overviewCommitSha: project.lastIndexedCommitSha,
           },
@@ -899,6 +954,7 @@ export const projectRouter = createTRPCRouter({
           overviewGeneratedAt: new Date(),
           overviewCommitSha: project.lastIndexedCommitSha,
           lastIndexedCommitSha: project.lastIndexedCommitSha,
+          fileReferencesLocked: !entitlements.fileReferences,
           stale: false,
         };
       } catch (error) {
