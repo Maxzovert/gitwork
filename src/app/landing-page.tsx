@@ -4,14 +4,18 @@ import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { ArrowRight, Menu, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GitworkLogo } from "@/components/gitwork-logo";
 import { PlanComparisonTable } from "@/components/plan-comparison-table";
-import { cn } from "@/lib/utils";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
+
+const LandingGlobe = dynamic(() => import("@/components/landing-globe"), {
+  ssr: false,
+});
 
 const HERO_DEMO_VIDEO = "/landing/final-saas.mp4";
 
@@ -259,7 +263,6 @@ export default function LandingPage() {
   const heroVideoRef = useRef<HTMLVideoElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeStory, setActiveStory] = useState(0);
-  const [heroHovered, setHeroHovered] = useState(false);
 
   useEffect(() => {
     const video = heroVideoRef.current;
@@ -317,22 +320,6 @@ export default function LandingPage() {
             delay: i * 0.08,
           });
         });
-
-      /* Continuous scrub — tracks scroll both ways */
-      gsap.fromTo(
-        "[data-hero-frame]",
-        { yPercent: 0 },
-        {
-          yPercent: 8,
-          ease: "none",
-          scrollTrigger: {
-            trigger: "[data-hero]",
-            start: "top top",
-            end: "bottom top",
-            scrub: true,
-          },
-        },
-      );
 
       /* Reveal sections — play on enter, reverse on leave (both directions) */
       const reveal = (
@@ -428,6 +415,21 @@ export default function LandingPage() {
         { y: 40, opacity: 0 },
         "[data-cta-block]",
         { stagger: 0.1 },
+      );
+
+      gsap.fromTo(
+        "[data-footer-mark]",
+        { opacity: 0.04 },
+        {
+          opacity: 0.18,
+          duration: 1.8,
+          ease: "power1.inOut",
+          scrollTrigger: {
+            trigger: "[data-footer-mark]",
+            start: "top 90%",
+            toggleActions: "play none none none",
+          },
+        },
       );
     },
     { scope: root },
@@ -595,17 +597,12 @@ export default function LandingPage() {
         <div
           data-hero-el
           data-hero-frame
-          className="shadow-lift relative z-10 mt-12 cursor-pointer overflow-hidden rounded-[40px] bg-[#2b2b2b] will-change-transform"
+          className="shadow-lift relative z-10 mt-12 overflow-hidden rounded-[40px] bg-[#141413] ring-1 ring-black/10"
           style={{ height: "min(62vh, 560px)" }}
-          onPointerEnter={() => setHeroHovered(true)}
-          onPointerLeave={() => setHeroHovered(false)}
         >
           <video
             ref={heroVideoRef}
-            className={cn(
-              "pointer-events-none absolute inset-0 z-0 h-full w-full object-cover transition-transform duration-700 ease-out",
-              heroHovered ? "scale-100" : "scale-105",
-            )}
+            className="h-full w-full object-cover"
             src={HERO_DEMO_VIDEO}
             autoPlay
             muted
@@ -614,45 +611,21 @@ export default function LandingPage() {
             preload="auto"
             aria-label="Gitwork product demo"
           />
-          <p className="pointer-events-none absolute top-5 left-5 z-[1] max-w-[16rem] rounded-full border border-white/10 bg-[#141413]/55 px-3 py-1.5 text-[11px] leading-snug font-medium tracking-[-0.01em] text-white/85 sm:top-6 sm:left-6 sm:max-w-none sm:text-xs">
-            Note: video is AI generated — will be enhanced soon
+        </div>
+        <div
+          data-hero-el
+          className="relative z-10 mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="max-w-sm text-sm leading-relaxed font-[450] text-[#141413]">
+            One workspace for questions, meetings, and commit stories around
+            every linked repository.
           </p>
-          {/* Frosted veil sits above the note so both look blurred until hover */}
-          <div
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute inset-0 z-[2] bg-[#141413]/25 backdrop-blur-md transition-opacity duration-500 ease-out",
-              heroHovered ? "opacity-0" : "opacity-100",
-            )}
-          />
-          <div
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-[#141413]/55 via-transparent to-[#141413]/10 transition-opacity duration-500",
-              heroHovered ? "opacity-30" : "opacity-100",
-            )}
-          />
-          <div
-            className={cn(
-              "relative z-[3] flex h-full flex-col justify-end p-8 transition-opacity duration-500 sm:p-12",
-              heroHovered
-                ? "pointer-events-none opacity-0"
-                : "pointer-events-auto opacity-100",
-            )}
+          <Link
+            href="/sign-up"
+            className="inline-flex w-fit items-center justify-center rounded-[40px] border border-[#141413] bg-[#141413] px-10 py-4 text-base font-medium tracking-[-0.02em] text-[#f3f0ee]"
           >
-            <p className="max-w-sm text-sm leading-relaxed font-[450] text-white drop-shadow">
-              One workspace for questions, meetings, and commit stories around
-              every linked repository.
-            </p>
-            <div className="mt-6">
-              <Link
-                href="/sign-up"
-                className="inline-flex items-center justify-center rounded-[40px] border border-white/15 bg-[#141413]/90 px-10 py-4 text-base font-medium tracking-[-0.02em] text-[#f3f0ee] backdrop-blur-sm"
-              >
-                Discover Gitwork
-              </Link>
-            </div>
-          </div>
+            Discover Gitwork
+          </Link>
         </div>
       </section>
 
@@ -1116,35 +1089,56 @@ export default function LandingPage() {
 
         <div
           data-cta-block
-          className="shadow-lift relative z-10 mx-auto max-w-[1280px] rounded-[40px] bg-[#141413] px-8 py-16 text-[#f3f0ee] sm:px-14 sm:py-20"
+          className="shadow-lift relative z-10 mx-auto grid max-w-[1280px] items-center gap-4 overflow-hidden rounded-[40px] bg-[#141413] px-8 py-12 text-[#f3f0ee] sm:px-14 sm:py-16 lg:grid-cols-2 lg:py-8"
         >
-          <h2 className="font-display max-w-xl text-[36px] leading-[44px] tracking-[-0.02em] sm:text-[48px] sm:leading-[1.05]">
-            We&apos;re ready when your next repo is
-          </h2>
-          <p className="mt-5 max-w-lg text-base leading-[1.4] font-[450] text-[#d1cdc7]">
-            Create an account, link a GitHub project, and start asking questions
-            in a few minutes. No setup tour required.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/sign-up"
-              className="inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-[#f3f0ee] bg-[#f3f0ee] px-6 py-1.5 text-base font-medium tracking-[-0.02em] text-[#141413]"
+          <div>
+            <Eyebrow light>Anywhere</Eyebrow>
+            <h2 className="font-display mt-4 max-w-xl text-[36px] leading-[44px] tracking-[-0.02em] sm:text-[48px] sm:leading-[1.05]">
+              We&apos;re ready when your next repo is
+            </h2>
+            <p className="mt-5 max-w-lg text-base leading-[1.4] font-[450] text-[#d1cdc7]">
+              Create an account, link a GitHub project, and start asking
+              questions in a few minutes. The same workspace holds a solo
+              builder or a team spread across time zones.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link
+                href="/sign-up"
+                className="inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-[#f3f0ee] bg-[#f3f0ee] px-6 py-1.5 text-base font-medium tracking-[-0.02em] text-[#141413]"
+              >
+                Get started
+              </Link>
+              <Link
+                href="/sign-in"
+                className="inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-white/40 px-6 py-1.5 text-base font-[450] text-[#f3f0ee]"
+              >
+                Sign in
+              </Link>
+            </div>
+          </div>
+          <div
+            aria-hidden
+            className="pointer-events-none relative lg:pointer-events-auto"
+            style={{ height: "clamp(280px, 42vw, 460px)" }}
+          >
+            <div
+              className="absolute inset-0"
+              style={{
+                maskImage:
+                  "radial-gradient(ellipse at center, black 48%, transparent 76%)",
+                WebkitMaskImage:
+                  "radial-gradient(ellipse at center, black 48%, transparent 76%)",
+              }}
             >
-              Get started
-            </Link>
-            <Link
-              href="/sign-in"
-              className="inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-white/40 px-6 py-1.5 text-base font-[450] text-[#f3f0ee]"
-            >
-              Sign in
-            </Link>
+              <LandingGlobe />
+            </div>
           </div>
         </div>
       </section>
 
       {/* Footer */}
-      <footer className="mt-8 bg-[#141413] px-6 pt-16 pb-24 text-white sm:px-10 lg:px-12 lg:pb-36">
-        <div className="mx-auto max-w-[1280px]">
+      <footer className="mt-8 bg-[#141413] text-white">
+        <div className="mx-auto max-w-[1280px] px-6 pt-16 sm:px-10 lg:px-12">
           <h2 className="font-display max-w-xl text-[36px] leading-[44px] tracking-[-0.02em]">
             We&apos;re always here when you need us
           </h2>
@@ -1243,6 +1237,26 @@ export default function LandingPage() {
               Understand GitHub repositories with clarity
             </p>
           </div>
+        </div>
+
+        <div
+          aria-hidden
+          className="flex items-center justify-center px-5 pt-12 pb-8 sm:px-8 sm:pt-16 sm:pb-12"
+        >
+          <p
+            data-footer-mark
+            className="max-w-full text-center whitespace-nowrap text-[#f3f0ee] select-none"
+            style={{
+              fontFamily: "var(--font-display)",
+              fontWeight: 700,
+              fontSize: "clamp(4.75rem, 27vw, 30rem)",
+              lineHeight: 1,
+              letterSpacing: "-0.06em",
+              opacity: 0.18,
+            }}
+          >
+            Gitwork
+          </p>
         </div>
       </footer>
     </div>
