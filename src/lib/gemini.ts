@@ -1,6 +1,11 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import "dotenv/config";
 import { Document } from "@langchain/core/documents";
+import {
+  normalizePullRequestDeepResult,
+  type PullRequestDeepInput,
+  type PullRequestDeepResult,
+} from "@/lib/pr-analysis";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 
@@ -185,6 +190,77 @@ ${input.filenames.map((name) => `- ${name}`).join("\n")}
       "Summary unavailable right now. Review the changed files and PR description directly on GitHub.",
     reviewerFocus: [],
   };
+}
+
+/**
+ * Deep single-PR analysis. Throws on failure (instead of a fallback) so the
+ * caller can refund the credits it spent.
+ */
+export async function analysePullRequestDeep(
+  input: PullRequestDeepInput,
+): Promise<PullRequestDeepResult> {
+  const plusSections =
+    input.depth === "full"
+      ? `  "missingTests": ["source file path with no test changed alongside it"],
+  "relatedHistory": ["short note linking this PR to recent commits in the same area"],`
+      : "";
+
+  const response = await withRetry(() =>
+    model.generateContent([
+      `You are a senior engineer reviewing a GitHub pull request for regression risk.
+Return valid JSON with this exact shape:
+{
+  "summary": "2-4 sentence summary of what the PR changes and why it matters",
+  "affectedSystems": [{ "name": "module name", "files": ["path copied from allowed list"], "why": "how this change touches it" }],
+  "regressionRisks": [{ "area": "short name", "severity": "low" | "medium" | "high", "why": "concrete reason tied to the diff" }],
+${plusSections}
+  "reviewerFocus": ["concrete thing the reviewer should check"]
+}
+
+Rules:
+- Only reference file paths copied exactly from the allowed files list. Never invent paths.
+- Ground every risk in the diff or the file summaries. Do not speculate beyond the evidence.
+- Keep each item short. Max 6 affected systems, 6 risks, 5 review items.
+- Depth: ${input.depth}.${
+        input.depth === "limited"
+          ? " Limited depth: give affectedSystems, regressionRisks and reviewerFocus only."
+          : " Full depth: also fill missingTests and relatedHistory."
+      }
+
+Pull request title: ${input.title}
+Description: ${input.body || "(empty)"}
+
+Changed files:
+${input.filenames.map((name) => `- ${name}`).join("\n") || "(none)"}
+
+Affected modules (by architecture):
+${input.affectedModules.map((mod) => `- ${mod.name}: ${mod.files.join(", ")}`).join("\n") || "(unknown)"}
+
+${
+  input.missingTestFiles.length
+    ? `Source files changed without a matching test change:\n${input.missingTestFiles.map((f) => `- ${f}`).join("\n")}\n`
+    : ""
+}
+Indexed summaries of touched files:
+${input.fileSummaries.map((item) => `- ${item.filename}: ${item.summary}`).join("\n") || "(none indexed)"}
+
+${input.recentCommits.length ? `Recent commits in this repo:\n${input.recentCommits.map((line) => `- ${line}`).join("\n")}\n` : ""}
+Allowed files:
+${input.allowedFiles.join("\n")}
+
+Diff excerpt (${input.omittedPatchFiles.length} files omitted for size):
+${input.patchExcerpt}
+`,
+    ]),
+  );
+
+  const parsed = parseJsonObject<Partial<PullRequestDeepResult>>(
+    response.response.text(),
+  );
+  if (!parsed?.summary) {
+    throw new Error("Deep PR analysis returned no result. Try again.");
+  }
+  return normalizePullRequestDeepResult(parsed, input);
 }
 
 export async function summarisePullRequestDigestOverview(
@@ -605,6 +681,43 @@ export async function generateEmbeddings(summary: string) {
   const result = await withRetry(() => embeddingModel.embedContent(summary));
   // Default output is 3072; schema column is vector(768)
   return truncateAndNormalize(result.embedding.values);
+}
+
+/** Short release title (no version prefix) from the release notes. */
+export async function generateReleaseTitle(input: {
+  repo: string;
+  head: string;
+  notes: string;
+  pulls: Array<{ number: number; title: string }>;
+}): Promise<string> {
+  const fallback = `Release ${input.head}`;
+  try {
+    const response = await withRetry(() =>
+      model.generateContent([
+        `You write a GitHub release title.
+Return ONLY the title text: one line, max 8 words, no quotes, no markdown, no version number.
+Name the most important change in plain words. Do not invent features.
+
+Repository: ${input.repo}
+Release notes:
+${input.notes.slice(0, 3_000)}
+
+Merged / referenced PRs:
+${input.pulls.slice(0, 15).map((pr) => `- #${pr.number} ${pr.title}`).join("\n") || "(none detected)"}
+`,
+      ]),
+    );
+    const title = response.response
+      .text()
+      .trim()
+      .split("\n")[0]
+      ?.replace(/^["'#\s]+|["'\s]+$/g, "")
+      .slice(0, 120);
+    if (title) return title;
+  } catch (error) {
+    console.error("Failed to generate release title:", error);
+  }
+  return fallback;
 }
 
 export async function summariseChangelog(input: {

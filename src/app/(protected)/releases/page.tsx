@@ -18,51 +18,75 @@ export default function ReleasesPage() {
   const [notes, setNotes] = useState("");
   const [releaseName, setReleaseName] = useState("");
   const [releaseTag, setReleaseTag] = useState("");
+  const utils = api.useUtils();
 
   const tagsQuery = api.project.listGithubTags.useQuery(
     { projectId: projectId ?? "" },
     { enabled: Boolean(projectId), retry: false },
   );
 
+  const defaultHead =
+    project?.activeBranch ?? project?.defaultBranch ?? "HEAD";
+  /** Where a new tag points: the chosen head, or the active branch. */
+  const target = headTag || defaultHead;
+
   const generateChangelog = api.project.generateChangelog.useMutation({
     onSuccess: (data) => {
       setNotes(data.notes);
-      setReleaseTag(data.head);
-      setReleaseName(`Release ${data.head}`);
-      toast.success("Changelog generated");
+      setReleaseName(data.title);
+      toast.success("Title and notes generated");
     },
-    onError: (err) => toast.error(err.message || "Failed to generate changelog"),
+    onError: (err) =>
+      toast.error(err.message || "Failed to generate release notes"),
   });
 
-  const createRelease = api.project.createDraftGithubRelease.useMutation({
+  const createTag = api.project.createGithubTag.useMutation({
     onSuccess: (data) => {
-      toast.success("Draft release created", {
+      toast.success(`Tag ${data.tag} created`, {
         action: {
           label: "Open",
           onClick: () => window.open(data.url, "_blank", "noopener,noreferrer"),
         },
       });
+      void utils.project.listGithubTags.invalidate({
+        projectId: projectId ?? "",
+      });
     },
-    onError: (err) => toast.error(err.message || "Failed to create draft release"),
+    onError: (err) => toast.error(err.message || "Failed to create tag"),
+  });
+
+  const createRelease = api.project.createDraftGithubRelease.useMutation({
+    onSuccess: (data) => {
+      toast.success(
+        data.tagCreated
+          ? `Draft release created with new tag ${data.tagName}`
+          : "Draft release created",
+        {
+          action: {
+            label: "Open",
+            onClick: () =>
+              window.open(data.url, "_blank", "noopener,noreferrer"),
+          },
+        },
+      );
+      if (data.tagCreated) {
+        void utils.project.listGithubTags.invalidate({
+          projectId: projectId ?? "",
+        });
+      }
+    },
+    onError: (err) =>
+      toast.error(err.message || "Failed to create draft release"),
   });
 
   const tags = useMemo(() => tagsQuery.data ?? [], [tagsQuery.data]);
-  const defaultHead =
-    project?.activeBranch ?? project?.defaultBranch ?? "HEAD";
-
-  const headOptions = useMemo(() => {
-    const names = tags.map((t) => t.name);
-    if (defaultHead && !names.includes(defaultHead)) {
-      return [defaultHead, ...names];
-    }
-    return names;
-  }, [tags, defaultHead]);
+  const tagExists = tags.some((tag) => tag.name === releaseTag.trim());
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Releases"
-        description="Generate changelog notes between Git tags and create a draft GitHub Release."
+        description="Generate a title and notes from Git tags, create a tag, and draft a GitHub Release."
       />
 
       {!projectId ? (
@@ -117,14 +141,14 @@ export default function ReleasesPage() {
                   value={headTag}
                   onChange={(e) => setHeadTag(e.target.value)}
                 >
-                  <option value="">
-                    {defaultHead} (active branch)
-                  </option>
-                  {headOptions.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
+                  <option value="">{defaultHead} (active branch)</option>
+                  {tags
+                    .filter((tag) => tag.name !== defaultHead)
+                    .map((tag) => (
+                      <option key={tag.name} value={tag.name}>
+                        {tag.name}
+                      </option>
+                    ))}
                 </select>
               </label>
             </div>
@@ -144,23 +168,69 @@ export default function ReleasesPage() {
               >
                 {generateChangelog.isPending
                   ? "Generating…"
-                  : "Generate changelog"}
+                  : "Generate title & notes"}
               </Button>
             </div>
 
             {!tags.length ? (
               <p className="mt-4 text-sm text-[#696969]">
-                No tags found on this repository yet. Create a tag on GitHub
-                first, then refresh this page.
+                No tags found on this repository yet. Create one below.
               </p>
             ) : null}
+          </section>
+
+          <section className="space-y-4 rounded-xl border border-[#d1cdc7] bg-white p-5">
+            <div>
+              <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
+                Tag
+              </h3>
+              <p className="mt-1 text-sm text-[#696969]">
+                Creates the tag on GitHub at{" "}
+                <span className="font-medium text-[#141413]">{target}</span>.
+                Creating a draft release also creates the tag if it does not
+                exist yet.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="min-w-[220px] flex-1 space-y-1.5 text-sm">
+                <span className="font-medium text-[#141413]">Tag name</span>
+                <input
+                  className="border-border bg-background w-full rounded-lg border px-3 py-2"
+                  placeholder="v1.2.0"
+                  value={releaseTag}
+                  onChange={(e) => setReleaseTag(e.target.value)}
+                />
+              </label>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={
+                  !releaseTag.trim() || tagExists || createTag.isPending
+                }
+                onClick={() => {
+                  if (!projectId) return;
+                  createTag.mutate({
+                    projectId,
+                    tag: releaseTag.trim(),
+                    target,
+                  });
+                }}
+              >
+                {tagExists
+                  ? "Tag already exists"
+                  : createTag.isPending
+                    ? "Creating tag…"
+                    : "Create tag"}
+              </Button>
+            </div>
           </section>
 
           {notes ? (
             <section className="space-y-4 rounded-xl border border-[#d1cdc7] bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                  Release notes
+                  Draft release
                 </h3>
                 {generateChangelog.data?.compareUrl ? (
                   <a
@@ -175,58 +245,59 @@ export default function ReleasesPage() {
                 ) : null}
               </div>
 
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={16}
-                className="border-border bg-[#fcfbfa] w-full rounded-lg border px-3 py-3 font-mono text-sm leading-6 text-[#141413]"
-              />
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium text-[#141413]">Release title</span>
+                <input
+                  className="border-border bg-background w-full rounded-lg border px-3 py-2"
+                  value={releaseName}
+                  onChange={(e) => setReleaseName(e.target.value)}
+                />
+              </label>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="space-y-1.5 text-sm">
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium text-[#141413]">
+                  Description (markdown)
+                </span>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={16}
+                  className="border-border bg-[#fcfbfa] w-full rounded-lg border px-3 py-3 font-mono text-sm leading-6 text-[#141413]"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-[#696969]">
+                  Tag:{" "}
                   <span className="font-medium text-[#141413]">
-                    Release title
+                    {releaseTag.trim() || "(enter a tag above)"}
                   </span>
-                  <input
-                    className="border-border bg-background w-full rounded-lg border px-3 py-2"
-                    value={releaseName}
-                    onChange={(e) => setReleaseName(e.target.value)}
-                  />
-                </label>
-                <label className="space-y-1.5 text-sm">
-                  <span className="font-medium text-[#141413]">
-                    Tag name
-                  </span>
-                  <input
-                    className="border-border bg-background w-full rounded-lg border px-3 py-2"
-                    value={releaseTag}
-                    onChange={(e) => setReleaseTag(e.target.value)}
-                  />
-                </label>
+                  {tagExists ? " · exists on GitHub" : " · will be created"}
+                </p>
+                <Button
+                  type="button"
+                  disabled={
+                    !notes.trim() ||
+                    !releaseName.trim() ||
+                    !releaseTag.trim() ||
+                    createRelease.isPending
+                  }
+                  onClick={() => {
+                    if (!projectId) return;
+                    createRelease.mutate({
+                      projectId,
+                      tag: releaseTag.trim(),
+                      name: releaseName.trim(),
+                      body: notes,
+                      target,
+                    });
+                  }}
+                >
+                  {createRelease.isPending
+                    ? "Creating draft…"
+                    : "Create draft Release on GitHub"}
+                </Button>
               </div>
-
-              <Button
-                type="button"
-                disabled={
-                  !notes.trim() ||
-                  !releaseName.trim() ||
-                  !releaseTag.trim() ||
-                  createRelease.isPending
-                }
-                onClick={() => {
-                  if (!projectId) return;
-                  createRelease.mutate({
-                    projectId,
-                    tag: releaseTag.trim(),
-                    name: releaseName.trim(),
-                    body: notes,
-                  });
-                }}
-              >
-                {createRelease.isPending
-                  ? "Creating draft…"
-                  : "Create draft Release on GitHub"}
-              </Button>
             </section>
           ) : null}
         </>

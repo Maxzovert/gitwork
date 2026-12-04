@@ -19,8 +19,13 @@ import {
 import {
   buildPullRequestDigest,
   buildPullRequestDigestReviewBody,
+  fetchPullRequestForAnalysis,
   postPullRequestDigestComment,
 } from "@/lib/github-prs";
+import {
+  buildPullRequestDeepInput,
+  type PullRequestDeepResult,
+} from "@/lib/pr-analysis";
 import {
   buildArchitectureRiskIssueBody,
   buildMeetingIssueBody,
@@ -42,8 +47,10 @@ import {
   requiredPlanForFeature,
 } from "@/lib/plans";
 import {
+  analysePullRequestDeep,
   generateArchitectureAnalysis,
   generateProjectOverview,
+  generateReleaseTitle,
   summariseChangelog,
   type ArchitectureAnalysisResult,
 } from "@/lib/gemini";
@@ -59,7 +66,9 @@ import {
 import {
   buildChangelogBetweenRefs,
   createDraftRelease,
+  createGithubTag,
   listRepoTags,
+  releaseTagSchema,
 } from "@/lib/github-releases";
 import { parseGithubUrl } from "@/lib/github-url";
 import {
@@ -782,6 +791,188 @@ export const projectRouter = createTRPCRouter({
         ...result,
         prUrl: `${membership.project.githubUrl.replace(/\.git$/, "").replace(/\/$/, "")}/pull/${input.prNumber}`,
       };
+    }),
+
+  /**
+   * Deep single-PR analysis. Results are cached per PR head commit, so a
+   * reload or an unchanged PR costs nothing. Credits are spent only on a fresh run.
+   */
+  analysePullRequest: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        prNumber: z.number().int().positive(),
+        force: z.boolean().default(false),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const project = membership.project;
+
+      const actor = await ctx.db.user.findUnique({
+        where: { id: ctx.user.userId! },
+        select: { plan: true },
+      });
+      const entitlements = getPlanEntitlements(actor?.plan);
+      if (!planAllows(entitlements.prDigest)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: new PlanForbiddenError("Deep PR analysis", "Pro").message,
+        });
+      }
+      const depth = entitlements.prDigest === true ? "full" : "limited";
+      const cost =
+        depth === "full"
+          ? AI_CREDIT_COSTS.PR_DEEP_FULL
+          : AI_CREDIT_COSTS.PR_DEEP_LIMITED;
+
+      const githubToken = await resolveProjectGithubToken(input.projectId);
+      const pr = await fetchPullRequestForAnalysis({
+        githubUrl: project.githubUrl,
+        githubToken: githubToken ?? undefined,
+        pullNumber: input.prNumber,
+      });
+      if (pr.state !== "open") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Deep analysis is only available for open pull requests.",
+        });
+      }
+
+      const cacheKey = {
+        projectId_prNumber_headSha: {
+          projectId: project.id,
+          prNumber: pr.number,
+          headSha: pr.headSha,
+        },
+      };
+
+      // A "full" cache entry also satisfies a "limited" request.
+      const cached = await ctx.db.pullRequestAnalysis.findUnique({
+        where: cacheKey,
+      });
+      if (
+        cached &&
+        !input.force &&
+        (cached.depth === depth || cached.depth === "full")
+      ) {
+        return {
+          prNumber: pr.number,
+          headSha: pr.headSha,
+          depth: cached.depth,
+          generatedAt: cached.generatedAt,
+          analysis: cached.result as unknown as PullRequestDeepResult,
+          cached: true as const,
+        };
+      }
+
+      await spendCredits({
+        userId: ctx.user.userId!,
+        amount: cost,
+        reason: "PR_ANALYSIS",
+        projectId: input.projectId,
+        referenceId: `pr:${pr.number}`,
+      });
+
+      try {
+        const branch = project.activeBranch ?? project.defaultBranch ?? "HEAD";
+        const filenames = pr.files.map((file) => file.filename);
+
+        const [fileSummaries, recentCommits] = await Promise.all([
+          ctx.db.sourceCodeEmbeddings.findMany({
+            where: {
+              projectId: project.id,
+              filename: { in: filenames.slice(0, 200) },
+              ...(branch !== "HEAD" ? { branch } : {}),
+            },
+            select: { filename: true, summary: true },
+            distinct: ["filename"],
+            take: 60,
+          }),
+          ctx.db.commit.findMany({
+            where: { projectId: project.id },
+            orderBy: { commitDate: "desc" },
+            take: 15,
+            select: { commitMessage: true },
+          }),
+        ]);
+
+        const architecture = project.architecture as unknown as {
+          modules?: Array<{ name: string; keyFiles?: string[] }>;
+        } | null;
+        const modules = (architecture?.modules ?? []).map((mod) => ({
+          name: mod.name,
+          keyFiles: mod.keyFiles ?? [],
+        }));
+
+        const deepInput = buildPullRequestDeepInput({
+          depth,
+          title: pr.title,
+          body: pr.body,
+          files: pr.files,
+          modules,
+          fileSummaries,
+          recentCommits: recentCommits.map(
+            (commit) => commit.commitMessage.split("\n")[0] ?? "",
+          ),
+        });
+
+        const result = await analysePullRequestDeep(deepInput);
+        const generatedAt = new Date();
+
+        await ctx.db.pullRequestAnalysis.upsert({
+          where: cacheKey,
+          create: {
+            projectId: project.id,
+            prNumber: pr.number,
+            headSha: pr.headSha,
+            depth,
+            result,
+            generatedAt,
+          },
+          update: { depth, result, generatedAt },
+        });
+
+        return {
+          prNumber: pr.number,
+          headSha: pr.headSha,
+          depth,
+          generatedAt,
+          analysis: result,
+          cached: false as const,
+        };
+      } catch (error) {
+        await refundCredits({
+          userId: ctx.user.userId!,
+          amount: cost,
+          projectId: input.projectId,
+        }).catch(() => undefined);
+        throw error;
+      }
+    }),
+
+  /** Cached deep analyses for the project. The page checks headSha to flag stale results. */
+  listPullRequestAnalyses: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
+
+      return ctx.db.pullRequestAnalysis.findMany({
+        where: { projectId: input.projectId },
+        orderBy: { generatedAt: "desc" },
+        take: 100,
+        select: {
+          prNumber: true,
+          headSha: true,
+          depth: true,
+          result: true,
+          generatedAt: true,
+        },
+      });
     }),
 
   getOverview: protectedProcedure
@@ -1699,7 +1890,14 @@ export const projectRouter = createTRPCRouter({
           pulls: draft.pulls,
         });
 
-        return { ...draft, notes };
+        const title = await generateReleaseTitle({
+          repo: project.githubUrl,
+          head: draft.head,
+          notes,
+          pulls: draft.pulls,
+        });
+
+        return { ...draft, notes, title };
       } catch (error) {
         await refundCredits({
           userId: ctx.user.userId!,
@@ -1710,13 +1908,13 @@ export const projectRouter = createTRPCRouter({
       }
     }),
 
-  createDraftGithubRelease: protectedProcedure
+  /** Creates a tag on GitHub at the chosen target (branch, tag, or SHA). */
+  createGithubTag: protectedProcedure
     .input(
       z.object({
         projectId: z.string().min(1),
-        tag: z.string().min(1),
-        name: z.string().min(1),
-        body: z.string().min(1),
+        tag: releaseTagSchema,
+        target: z.string().min(1).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1725,14 +1923,54 @@ export const projectRouter = createTRPCRouter({
         input.projectId,
         ctx.user.userId!,
       );
+      const project = membership.project;
       const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      const target =
+        input.target?.trim() ||
+        project.activeBranch ||
+        project.defaultBranch ||
+        "HEAD";
+
+      return await createGithubTag({
+        token: githubToken,
+        githubUrl: project.githubUrl,
+        tag: input.tag,
+        target,
+      });
+    }),
+
+  createDraftGithubRelease: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        tag: releaseTagSchema,
+        name: z.string().min(1).max(200),
+        body: z.string().min(1),
+        /** Branch, tag, or SHA the tag should point at if it doesn't exist yet. */
+        target: z.string().min(1).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const project = membership.project;
+      const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      const target =
+        input.target?.trim() ||
+        project.activeBranch ||
+        project.defaultBranch ||
+        "HEAD";
 
       return await createDraftRelease({
         token: githubToken,
-        githubUrl: membership.project.githubUrl,
+        githubUrl: project.githubUrl,
         tag: input.tag,
         name: input.name,
         body: input.body,
+        target,
       });
     }),
 

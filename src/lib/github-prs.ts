@@ -33,6 +33,7 @@ export type PullRequestDigest = {
     title: string;
     author: string;
     url: string;
+    headSha: string;
     isDraft: boolean;
     state: "open";
     createdAt: string;
@@ -193,6 +194,7 @@ export async function buildPullRequestDigest(
         title: pull.title,
         author: pull.user?.login ?? "unknown",
         url: pull.html_url,
+        headSha: pull.head.sha,
         isDraft: Boolean(pull.draft),
         state: "open" as const,
         createdAt: pull.created_at,
@@ -291,6 +293,37 @@ export function buildPullRequestDigestReviewBody(params: {
 
   lines.push("", "_Posted from Gitwork_");
   return lines.join("\n");
+}
+
+/** Live PR metadata + changed files (with patches) for deep analysis. */
+export async function fetchPullRequestForAnalysis(params: {
+  githubUrl: string;
+  githubToken?: string;
+  pullNumber: number;
+}) {
+  const { owner, repo } = parseGithubUrl(params.githubUrl);
+  const client = createGithubClient(params.githubToken);
+
+  const { data: pull } = await client.rest.pulls.get({
+    owner,
+    repo,
+    pull_number: params.pullNumber,
+  });
+  const files = await listAllPullFiles(client, owner, repo, params.pullNumber);
+
+  return {
+    number: pull.number,
+    title: pull.title,
+    body: pull.body ?? null,
+    state: pull.state,
+    headSha: pull.head.sha,
+    files: files.map((file) => ({
+      filename: file.filename,
+      patch: file.patch ?? null,
+      additions: file.additions ?? 0,
+      deletions: file.deletions ?? 0,
+    })),
+  };
 }
 
 export async function postPullRequestDigestComment(params: {

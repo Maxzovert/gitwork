@@ -1,5 +1,20 @@
+import { z } from "zod";
+
 import { createGithubClient } from "@/lib/github-auth";
 import { parseGithubUrl } from "@/lib/github-url";
+
+/** Git-safe tag name: letters, digits, dots, dashes, underscores, slashes. */
+export const releaseTagSchema = z
+  .string()
+  .trim()
+  .min(1, "Tag name is required")
+  .max(100)
+  .regex(
+    /^[A-Za-z0-9._/-]+$/,
+    "Use letters, numbers, dots, dashes, underscores or slashes",
+  )
+  .refine((tag) => !tag.includes(".."), "Tag cannot contain '..'")
+  .refine((tag) => !tag.startsWith("/") && !tag.endsWith("/"), "Tag cannot start or end with '/'");
 
 export type RepoTag = {
   name: string;
@@ -26,6 +41,8 @@ export type ChangelogDraft = {
   pulls: ChangelogPull[];
   notes: string;
 };
+
+type GithubRequestError = { status?: number };
 
 export async function listRepoTags(
   token: string,
@@ -99,15 +116,93 @@ export async function buildChangelogBetweenRefs(params: {
   };
 }
 
+/**
+ * Points a new tag at `target` (branch, tag, or commit SHA).
+ * Returns `created: false` when the tag already exists instead of throwing.
+ */
+async function createTagRef(
+  octokit: ReturnType<typeof createGithubClient>,
+  owner: string,
+  repo: string,
+  tag: string,
+  target: string,
+) {
+  const { data: commit } = await octokit.rest.repos.getCommit({
+    owner,
+    repo,
+    ref: target,
+  });
+
+  try {
+    await octokit.rest.git.createRef({
+      owner,
+      repo,
+      ref: `refs/tags/${tag}`,
+      sha: commit.sha,
+    });
+    return { created: true as const, sha: commit.sha };
+  } catch (error) {
+    if ((error as GithubRequestError).status === 422) {
+      return { created: false as const, sha: commit.sha };
+    }
+    throw error;
+  }
+}
+
+/** Creates a tag on GitHub at `target`. Fails if the tag already exists. */
+export async function createGithubTag(params: {
+  token: string;
+  githubUrl: string;
+  tag: string;
+  target: string;
+}) {
+  const { owner, repo, cleaned } = parseGithubUrl(params.githubUrl);
+  const octokit = createGithubClient(params.token);
+
+  const result = await createTagRef(
+    octokit,
+    owner,
+    repo,
+    params.tag,
+    params.target,
+  );
+  if (!result.created) {
+    throw new Error(`Tag "${params.tag}" already exists on GitHub.`);
+  }
+
+  return {
+    tag: params.tag,
+    sha: result.sha,
+    url: `${cleaned}/tree/${params.tag}`,
+  };
+}
+
+/**
+ * Creates a draft release. If `target` is given, the tag is created at `target`
+ * first when it does not exist yet, so the release always has a tag to point at.
+ */
 export async function createDraftRelease(params: {
   token: string;
   githubUrl: string;
   tag: string;
   name: string;
   body: string;
+  target?: string;
 }) {
   const { owner, repo } = parseGithubUrl(params.githubUrl);
   const octokit = createGithubClient(params.token);
+
+  let tagCreated = false;
+  if (params.target) {
+    const tagResult = await createTagRef(
+      octokit,
+      owner,
+      repo,
+      params.tag,
+      params.target,
+    );
+    tagCreated = tagResult.created;
+  }
 
   const { data } = await octokit.rest.repos.createRelease({
     owner,
@@ -123,5 +218,6 @@ export async function createDraftRelease(params: {
     id: data.id,
     url: data.html_url,
     tagName: data.tag_name,
+    tagCreated,
   };
 }

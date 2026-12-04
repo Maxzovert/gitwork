@@ -169,6 +169,10 @@ export const AI_CREDIT_COSTS = {
   MEETING: 2_500,
   DIGEST: 1_200,
   DIGEST_LIMITED: 600,
+  /** Deep single-PR analysis, Pro depth (affected systems + risks) */
+  PR_DEEP_LIMITED: 700,
+  /** Deep single-PR analysis, Plus depth (+ tests, regressions, history) */
+  PR_DEEP_FULL: 1_500,
   CHANGELOG: 800,
   COMMIT_SUMMARY: 120,
 } as const;

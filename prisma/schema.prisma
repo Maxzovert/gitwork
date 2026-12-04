@@ -43,6 +43,7 @@ enum CreditReason {
     DIGEST
     CHANGELOG
     COMMIT_SUMMARY
+    PR_ANALYSIS
     GRANT
     REFUND
     PLAN_ALLOTMENT
@@ -220,6 +221,26 @@ model Project {
     indexingJobs         IndexingJob[]
     branchIndexStates    BranchIndexState[]
     creditTransactions   CreditTransaction[]
+    pullRequestAnalyses  PullRequestAnalysis[]
+}
+
+/// Cached deep PR analysis, keyed by PR number + head commit so unchanged PRs are never re-analysed.
+model PullRequestAnalysis {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+    prNumber Int
+    headSha  String
+    depth    String   // "limited" | "full"
+    result   Json
+    generatedAt DateTime @default(now())
+
+    @@unique([projectId, prNumber, headSha])
+    @@index([projectId, prNumber])
 }
 
 model BranchIndexState {
