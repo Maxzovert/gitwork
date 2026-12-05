@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ExternalLink, Tag } from "lucide-react";
+import { Check, ExternalLink, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/empty-state";
@@ -10,6 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import useProjects from "@/hooks/use-projects";
 import { api } from "@/trpc/react";
+import { cn } from "@/lib/utils";
+
+/** Bump the trailing number: `v1.2.3` → `v1.2.4`. */
+function suggestNextTag(names: string[]) {
+  const latest = names[0];
+  const match = /^(.*?)(\d+)$/.exec(latest ?? "");
+  if (!match) return null;
+  return `${match[1]}${Number(match[2]) + 1}`;
+}
 
 export default function ReleasesPage() {
   const { project, projectId } = useProjects();
@@ -80,7 +89,9 @@ export default function ReleasesPage() {
   });
 
   const tags = useMemo(() => tagsQuery.data ?? [], [tagsQuery.data]);
-  const tagExists = tags.some((tag) => tag.name === releaseTag.trim());
+  const trimmedTag = releaseTag.trim();
+  const tagExists = tags.some((tag) => tag.name === trimmedTag);
+  const suggestedTag = suggestNextTag(tags.map((tag) => tag.name));
 
   return (
     <div className="space-y-6">
@@ -179,50 +190,106 @@ export default function ReleasesPage() {
             ) : null}
           </section>
 
-          <section className="space-y-4 rounded-xl border border-[#d1cdc7] bg-white p-5">
-            <div>
-              <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                Tag
-              </h3>
-              <p className="mt-1 text-sm text-[#696969]">
-                Creates the tag on GitHub at{" "}
-                <span className="font-medium text-[#141413]">{target}</span>.
-                Creating a draft release also creates the tag if it does not
-                exist yet.
-              </p>
+          <section className="overflow-hidden rounded-2xl border border-[#d1cdc7] bg-white">
+            <div className="flex items-start gap-3 border-b border-[#e6e2dc] px-5 py-4">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#f3f0ee] text-[#141413]">
+                <Tag className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
+                  Tag
+                </h3>
+                <p className="mt-0.5 text-sm text-[#696969]">
+                  New tags point at{" "}
+                  <span className="font-medium text-[#141413]">{target}</span>.
+                  A draft release creates the tag if it is missing.
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="min-w-[220px] flex-1 space-y-1.5 text-sm">
-                <span className="font-medium text-[#141413]">Tag name</span>
-                <input
-                  className="border-border bg-background w-full rounded-lg border px-3 py-2"
-                  placeholder="v1.2.0"
-                  value={releaseTag}
-                  onChange={(e) => setReleaseTag(e.target.value)}
-                />
-              </label>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={
-                  !releaseTag.trim() || tagExists || createTag.isPending
-                }
-                onClick={() => {
-                  if (!projectId) return;
-                  createTag.mutate({
-                    projectId,
-                    tag: releaseTag.trim(),
-                    target,
-                  });
-                }}
-              >
-                {tagExists
-                  ? "Tag already exists"
-                  : createTag.isPending
-                    ? "Creating tag…"
-                    : "Create tag"}
-              </Button>
+            <div className="space-y-4 px-5 py-4">
+              {tags.length ? (
+                <div>
+                  <p className="text-[11px] font-semibold tracking-[0.08em] text-[#696969] uppercase">
+                    On GitHub
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {tags.map((tag) => {
+                      const selected = tag.name === trimmedTag;
+                      return (
+                        <button
+                          key={tag.name}
+                          type="button"
+                          onClick={() => setReleaseTag(tag.name)}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs transition-colors",
+                            selected
+                              ? "bg-[#141413] text-[#f3f0ee]"
+                              : "bg-[#f3f0ee] text-[#141413] hover:bg-[#eceae6]",
+                          )}
+                        >
+                          {selected ? <Check className="size-3" /> : null}
+                          {tag.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-[#696969]">
+                  No tags on this repository yet.
+                </p>
+              )}
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <label className="relative min-w-0 flex-1">
+                  <span className="sr-only">Tag name</span>
+                  <Tag className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#696969]" />
+                  <input
+                    className="border-border h-10 w-full rounded-xl border bg-[#fcfbfa] pr-3 pl-9 font-mono text-sm text-[#141413] outline-none focus:border-[#141413]"
+                    placeholder={suggestedTag ?? "v1.2.0"}
+                    value={releaseTag}
+                    onChange={(e) => setReleaseTag(e.target.value)}
+                  />
+                </label>
+                <Button
+                  type="button"
+                  className="h-10 shrink-0 rounded-xl"
+                  disabled={!trimmedTag || tagExists || createTag.isPending}
+                  onClick={() => {
+                    if (!projectId || !trimmedTag) return;
+                    createTag.mutate({
+                      projectId,
+                      tag: trimmedTag,
+                      target,
+                    });
+                  }}
+                >
+                  {createTag.isPending ? "Creating…" : "Create tag"}
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#696969]">
+                {trimmedTag && tagExists ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-800">
+                    <Check className="size-3" />
+                    Already on GitHub
+                  </span>
+                ) : trimmedTag ? (
+                  <span>Will be created at {target}</span>
+                ) : (
+                  <span>Pick an existing tag or type a new name.</span>
+                )}
+                {suggestedTag && suggestedTag !== trimmedTag ? (
+                  <button
+                    type="button"
+                    className="rounded-full bg-[#f3f0ee] px-2 py-0.5 font-mono text-[#141413] hover:bg-[#eceae6]"
+                    onClick={() => setReleaseTag(suggestedTag)}
+                  >
+                    Use {suggestedTag}
+                  </button>
+                ) : null}
+              </div>
             </div>
           </section>
 
@@ -269,10 +336,14 @@ export default function ReleasesPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-[#696969]">
                   Tag:{" "}
-                  <span className="font-medium text-[#141413]">
-                    {releaseTag.trim() || "(enter a tag above)"}
+                  <span className="font-mono font-medium text-[#141413]">
+                    {trimmedTag || "none yet"}
                   </span>
-                  {tagExists ? " · exists on GitHub" : " · will be created"}
+                  {trimmedTag
+                    ? tagExists
+                      ? " · already on GitHub"
+                      : " · created with the draft"
+                    : null}
                 </p>
                 <Button
                   type="button"
