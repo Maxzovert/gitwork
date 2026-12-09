@@ -5,7 +5,6 @@ import {
   appSessionCookieOptions,
   readAppSessionFromRequest,
   setAppSessionCookie,
-  verifyOauthStateToken,
 } from "@/lib/app-session";
 import { auth0 } from "@/lib/auth0";
 import {
@@ -13,6 +12,7 @@ import {
   fetchGithubProfile,
 } from "@/lib/github-oauth";
 import { upsertEncryptedGithubToken } from "@/lib/github-oauth-token";
+import { consumeOauthState } from "@/lib/oauth-state-store";
 import { db } from "@/server/db";
 
 export const dynamic = "force-dynamic";
@@ -76,7 +76,7 @@ export async function GET(request: NextRequest) {
     return redirectError("/sign-in", "GitHub OAuth state expired. Try again.");
   }
 
-  const oauthState = await verifyOauthStateToken(stateCookie, state);
+  const oauthState = await consumeOauthState(stateCookie, state);
   if (!oauthState) {
     return redirectError("/sign-in", "Invalid GitHub OAuth state. Try again.");
   }

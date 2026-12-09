@@ -67,12 +67,22 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!app) return null;
 
   try {
-    const row = await db.user.findUnique({
-      where: { id: app.userId },
-      select: { sessionVersion: true },
-    });
-    if (!row || (app.sessionVersion ?? 0) !== row.sessionVersion) {
-      return null;
+    const { getCachedSessionVersion } = await import("@/lib/session-cache");
+    const cachedVersion = await getCachedSessionVersion(app.userId);
+    if (cachedVersion != null) {
+      if ((app.sessionVersion ?? 0) !== cachedVersion) {
+        return null;
+      }
+    } else {
+      const row = await db.user.findUnique({
+        where: { id: app.userId },
+        select: { sessionVersion: true },
+      });
+      if (!row || (app.sessionVersion ?? 0) !== row.sessionVersion) {
+        return null;
+      }
+      const { cacheSessionVersion } = await import("@/lib/session-cache");
+      await cacheSessionVersion(app.userId, row.sessionVersion);
     }
   } catch {
     return null;

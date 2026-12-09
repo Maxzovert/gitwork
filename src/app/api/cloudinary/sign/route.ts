@@ -26,7 +26,7 @@ export async function POST() {
     throw error;
   }
 
-  const limited = rateLimit({
+  const limited = await rateLimit({
     key: `cloudinary-sign:${session.userId}`,
     limit: 20,
     windowMs: 60_000,

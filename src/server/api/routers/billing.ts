@@ -23,6 +23,7 @@ import {
   getPlanProduct,
   isStripeConfigured,
 } from "@/lib/stripe";
+import { rateLimit } from "@/lib/rate-limit";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
 
 async function billingCurrencyForUser(
@@ -128,6 +129,18 @@ export const billingRouter = createTRPCRouter({
       }
 
       const userId = ctx.user.userId!;
+      const checkoutLimited = await rateLimit({
+        key: `checkout:${userId}`,
+        limit: 10,
+        windowMs: 15 * 60_000,
+      });
+      if (!checkoutLimited.ok) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many checkout attempts. Try again shortly.",
+        });
+      }
+
       const sessionUser = await getSessionUser();
       const email = sessionUser?.email?.trim() || undefined;
       const payments = getPaymentProvider("STRIPE");

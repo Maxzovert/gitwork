@@ -1,25 +1,25 @@
+import { Ratelimit } from "@upstash/ratelimit";
+
+import { getRedis } from "./redis";
+
 type Bucket = {
   count: number;
   resetAt: number;
 };
 
-const buckets = new Map<string, Bucket>();
+const memoryBuckets = new Map<string, Bucket>();
+const upstashLimiters = new Map<string, Ratelimit>();
 
-/**
- * Simple in-memory fixed-window limiter.
- * Suitable for single-instance / edge-adjacent protection; replace with
- * Redis/Upstash for multi-instance production scale.
- */
-export function rateLimit(params: {
+function memoryRateLimit(params: {
   key: string;
   limit: number;
   windowMs: number;
 }): { ok: true; remaining: number } | { ok: false; retryAfterMs: number } {
   const now = Date.now();
-  const existing = buckets.get(params.key);
+  const existing = memoryBuckets.get(params.key);
 
   if (!existing || existing.resetAt <= now) {
-    buckets.set(params.key, {
+    memoryBuckets.set(params.key, {
       count: 1,
       resetAt: now + params.windowMs,
     });
@@ -34,6 +34,56 @@ export function rateLimit(params: {
   return { ok: true, remaining: params.limit - existing.count };
 }
 
+function limiterFor(windowMs: number, limit: number) {
+  const redis = getRedis();
+  if (!redis) return null;
+
+  const cacheKey = `${limit}:${windowMs}`;
+  let limiter = upstashLimiters.get(cacheKey);
+  if (!limiter) {
+    const seconds = Math.max(1, Math.ceil(windowMs / 1000));
+    limiter = new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(limit, `${seconds} s`),
+      prefix: "rl",
+      analytics: false,
+    });
+    upstashLimiters.set(cacheKey, limiter);
+  }
+  return limiter;
+}
+
+/**
+ * Distributed rate limit via Upstash when configured; otherwise in-memory
+ * (single-instance / local / tests).
+ */
+export async function rateLimit(params: {
+  key: string;
+  limit: number;
+  windowMs: number;
+}): Promise<
+  { ok: true; remaining: number } | { ok: false; retryAfterMs: number }
+> {
+  const limiter = limiterFor(params.windowMs, params.limit);
+  if (!limiter) {
+    return memoryRateLimit(params);
+  }
+
+  try {
+    const result = await limiter.limit(params.key);
+    if (result.success) {
+      return { ok: true, remaining: result.remaining };
+    }
+    return {
+      ok: false,
+      retryAfterMs: Math.max(0, result.reset - Date.now()),
+    };
+  } catch (error) {
+    console.error("[rate-limit] Upstash failed, falling back to memory:", error);
+    return memoryRateLimit(params);
+  }
+}
+
 export function clientIpFromHeaders(headers: Headers) {
   const forwarded = headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
@@ -42,5 +92,6 @@ export function clientIpFromHeaders(headers: Headers) {
 
 /** Test helper */
 export function __resetRateLimitBuckets() {
-  buckets.clear();
+  memoryBuckets.clear();
+  upstashLimiters.clear();
 }

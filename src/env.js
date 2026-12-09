@@ -22,6 +22,9 @@ export const env = createEnv({
     APP_SESSION_SECRET: z.string().min(32).optional(),
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
+    /** Upstash Redis REST (rate limits, locks, oauth state, session cache). */
+    UPSTASH_REDIS_REST_URL: z.string().url().optional(),
+    UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
     /** Resend transactional email (optional in local/dev) */
     RESEND_API_KEY: z.string().min(1).optional(),
     /** Verified sender, e.g. Gitwork <onboarding@resend.dev> or your domain */
@@ -52,6 +55,8 @@ export const env = createEnv({
     APP_SESSION_SECRET: process.env.APP_SESSION_SECRET,
     STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
     STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
+    UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
+    UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     EMAIL_FROM: process.env.EMAIL_FROM,
   },

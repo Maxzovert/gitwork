@@ -13,7 +13,7 @@ import { db } from "@/server/db";
 
 export async function POST(request: Request) {
   const ip = clientIpFromHeaders(request.headers);
-  const limited = rateLimit({
+  const limited = await rateLimit({
     key: `demo-login:${ip}`,
     limit: 10,
     windowMs: 15 * 60_000,
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const accountLimited = rateLimit({
+  const accountLimited = await rateLimit({
     key: `demo-login-email:${email}`,
     limit: 8,
     windowMs: 15 * 60_000,

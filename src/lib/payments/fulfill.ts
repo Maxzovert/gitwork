@@ -294,12 +294,33 @@ export async function fulfillByExternalId(params: {
   expectedUserId?: string;
   providerEventId?: string | null;
 }): Promise<FulfillResult> {
+  const { withRedisLock } = await import("@/lib/redis-lock");
+  const { REDIS_KEYS } = await import("@/lib/redis");
   const orderId = params.snapshot.metadata.orderId;
-  return fulfillPaidOrder({
-    orderId: orderId || undefined,
-    externalId: params.externalId,
-    snapshot: params.snapshot,
-    expectedUserId: params.expectedUserId,
-    providerEventId: params.providerEventId,
-  });
+
+  const run = () =>
+    fulfillPaidOrder({
+      orderId: orderId || undefined,
+      externalId: params.externalId,
+      snapshot: params.snapshot,
+      expectedUserId: params.expectedUserId,
+      providerEventId: params.providerEventId,
+    });
+
+  try {
+    return await withRedisLock({
+      key: REDIS_KEYS.fulfillLock(params.externalId),
+      ttlSeconds: 30,
+      fn: run,
+    });
+  } catch (error) {
+    // Lock contention: fall through to DB claim (still race-safe via PaymentOrder).
+    if (
+      error instanceof Error &&
+      error.message.includes("Could not acquire lock")
+    ) {
+      return run();
+    }
+    throw error;
+  }
 }

@@ -500,7 +500,7 @@ export const projectRouter = createTRPCRouter({
   acceptInvite: protectedProcedure
     .input(z.object({ token: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      const limited = rateLimit({
+      const limited = await rateLimit({
         key: `invite-accept:${ctx.user.userId}`,
         limit: 20,
         windowMs: 60_000,

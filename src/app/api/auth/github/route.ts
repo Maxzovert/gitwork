@@ -3,12 +3,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   APP_OAUTH_STATE_COOKIE,
   appSessionCookieOptions,
-  createOauthStateToken,
 } from "@/lib/app-session";
 import {
   buildGithubAuthorizeUrl,
   createOauthStateValue,
 } from "@/lib/github-oauth";
+import { storeOauthState } from "@/lib/oauth-state-store";
 import { safeReturnTo } from "@/lib/safe-return-to";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     );
 
     const state = createOauthStateValue();
-    const stateToken = await createOauthStateToken({
+    const { cookieValue } = await storeOauthState({
       state,
       intent,
       returnTo,
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
 
     const authorizeUrl = buildGithubAuthorizeUrl(state);
     const response = NextResponse.redirect(authorizeUrl);
-    response.cookies.set(APP_OAUTH_STATE_COOKIE, stateToken, {
+    response.cookies.set(APP_OAUTH_STATE_COOKIE, cookieValue, {
       ...appSessionCookieOptions(60 * 10),
     });
     return response;

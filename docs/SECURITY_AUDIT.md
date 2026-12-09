@@ -68,10 +68,14 @@
 12. Meeting URL host hardening; Cloudinary signing endpoint
 13. Session version invalidation
 
+## Redis (Upstash)
+
+See [`docs/redis.md`](redis.md). Rate limits, fulfill locks, OAuth state, and session-version cache use Upstash when configured.
+
 ## Remaining security risks
 
 - Shared admin password (replace with SSO + MFA)
-- In-memory rate limits (use Redis/Upstash multi-instance)
+- Redis optional locally; production should set Upstash env vars
 - Unsigned Cloudinary preset still usable as fallback
 - Country self-select still drives local price (monitor abuse)
 - Historical premium content readable after downgrade (by design for now)

@@ -1,5 +1,10 @@
 import type { BanStatus } from "@prisma/client";
 
+import {
+  cacheBanFlag,
+  cacheSessionVersion,
+  getCachedBanFlag,
+} from "@/lib/session-cache";
 import { db } from "@/server/db";
 
 export class AccountBannedError extends Error {
@@ -18,16 +23,24 @@ export class AccountBannedError extends Error {
 
 /** Invalidate app JWTs after ban / password reset. */
 export async function bumpSessionVersion(userId: string) {
-  await db.user.update({
+  const updated = await db.user.update({
     where: { id: userId },
     data: { sessionVersion: { increment: 1 } },
+    select: { sessionVersion: true },
   });
+  await cacheSessionVersion(userId, updated.sessionVersion);
+  return updated.sessionVersion;
 }
 
 /**
  * Clears expired temporary bans, then throws if the user is still restricted.
  */
 export async function assertUserNotBanned(userId: string) {
+  const cachedBan = await getCachedBanFlag(userId);
+  if (cachedBan === true) {
+    // Confirm with Postgres so expired temp bans can clear.
+  }
+
   const user = await db.user.findUnique({
     where: { id: userId },
     select: {
@@ -52,10 +65,12 @@ export async function assertUserNotBanned(userId: string) {
         banExpiresAt: null,
       },
     });
+    await cacheBanFlag(userId, false);
     return { banStatus: "NONE" as const, banExpiresAt: null, banReason: null };
   }
 
   if (user.banStatus !== "NONE") {
+    await cacheBanFlag(userId, true);
     const detail =
       user.banStatus === "TEMP_BANNED" && user.banExpiresAt
         ? ` Temporary restriction until ${user.banExpiresAt.toISOString()}.`
@@ -69,5 +84,6 @@ export async function assertUserNotBanned(userId: string) {
     );
   }
 
+  await cacheBanFlag(userId, false);
   return user;
 }

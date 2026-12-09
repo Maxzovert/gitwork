@@ -66,10 +66,14 @@ describe("rateLimit", () => {
     __resetRateLimitBuckets();
   });
 
-  it("blocks after the window limit", () => {
-    expect(rateLimit({ key: "k", limit: 2, windowMs: 60_000 }).ok).toBe(true);
-    expect(rateLimit({ key: "k", limit: 2, windowMs: 60_000 }).ok).toBe(true);
-    const blocked = rateLimit({ key: "k", limit: 2, windowMs: 60_000 });
+  it("blocks after the window limit (memory fallback)", async () => {
+    expect((await rateLimit({ key: "k", limit: 2, windowMs: 60_000 })).ok).toBe(
+      true,
+    );
+    expect((await rateLimit({ key: "k", limit: 2, windowMs: 60_000 })).ok).toBe(
+      true,
+    );
+    const blocked = await rateLimit({ key: "k", limit: 2, windowMs: 60_000 });
     expect(blocked.ok).toBe(false);
   });
 });
