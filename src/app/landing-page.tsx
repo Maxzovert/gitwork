@@ -239,25 +239,6 @@ function InkButton({
   );
 }
 
-function OutlineButton({
-  href,
-  children,
-  className = "",
-}: {
-  href: string;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className={`inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-[#141413] bg-white px-6 py-1.5 text-base font-[450] text-[#141413] transition-transform active:scale-[0.98] ${className}`}
-    >
-      {children}
-    </Link>
-  );
-}
-
 export default function LandingPage() {
   const root = useRef<HTMLDivElement>(null);
   const heroVideoRef = useRef<HTMLVideoElement>(null);
@@ -587,9 +568,8 @@ export default function LandingPage() {
               language. Generate repository overviews, review PR risk, and turn
               Git tags into draft releases from the same shared workspace.
             </p>
-            <div className="mt-6 flex flex-wrap gap-3">
+            <div className="mt-6">
               <InkButton href="/sign-up">Get started</InkButton>
-              <OutlineButton href="#services">Explore</OutlineButton>
             </div>
           </div>
         </div>
@@ -612,21 +592,13 @@ export default function LandingPage() {
             aria-label="Gitwork product demo"
           />
         </div>
-        <div
+        <p
           data-hero-el
-          className="relative z-10 mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+          className="relative z-10 mt-6 max-w-md text-sm leading-relaxed font-[450] text-[#141413]"
         >
-          <p className="max-w-sm text-sm leading-relaxed font-[450] text-[#141413]">
-            One workspace for questions, meetings, and commit stories around
-            every linked repository.
-          </p>
-          <Link
-            href="/sign-up"
-            className="inline-flex w-fit items-center justify-center rounded-[40px] border border-[#141413] bg-[#141413] px-10 py-4 text-base font-medium tracking-[-0.02em] text-[#f3f0ee]"
-          >
-            Discover Gitwork
-          </Link>
-        </div>
+          One workspace for questions, meetings, and commit stories around every
+          linked repository.
+        </p>
       </section>
 
       {/* New features */}
@@ -1218,6 +1190,14 @@ export default function LandingPage() {
               <p className="eyebrow text-[#696969]">Need help?</p>
               <ul className="mt-4 space-y-3 text-sm font-[450]">
                 <li>
+                  <a
+                    href="mailto:gitwork@veriencestudio.com"
+                    className="hover:underline"
+                  >
+                    gitwork@veriencestudio.com
+                  </a>
+                </li>
+                <li>
                   <a href="#story" className="hover:underline">
                     Read the story
                   </a>
@@ -1232,10 +1212,15 @@ export default function LandingPage() {
           </div>
 
           <div className="mt-16 flex flex-col gap-4 border-t border-white/30 pt-8 text-sm text-[#d1cdc7] sm:flex-row sm:items-center sm:justify-between">
-            <p className="font-[450]">© {new Date().getFullYear()} Gitwork</p>
-            <p className="font-[450] text-[#696969]">
-              Understand GitHub repositories with clarity
+            <p className="font-[450]">
+              © {new Date().getFullYear()} Gitwork · Built by Verience Studio
             </p>
+            <a
+              href="mailto:gitwork@veriencestudio.com"
+              className="font-[450] text-[#696969] hover:text-[#d1cdc7] hover:underline"
+            >
+              gitwork@veriencestudio.com
+            </a>
           </div>
         </div>
 

@@ -85,6 +85,9 @@ export function AuthShell({
       <div data-auth-form className="relative z-10 w-full max-w-md">
         {children}
       </div>
+      <p className="relative z-10 mt-8 text-center text-xs text-[#696969]">
+        Built by Verience Studio
+      </p>
     </div>
   );
 }

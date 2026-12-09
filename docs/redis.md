@@ -20,6 +20,8 @@ Optional locally: without these, the app uses in-memory rate limits and signed-c
 | `oauth:{state}` | 10m | GitHub OAuth state (one-time GET+DEL) |
 | `sessionVersion:{userId}` | 30d | Fast revoke check for `gitwork_session` JWTs |
 | `ban:{userId}` | 1h | Short ban hint cache (Postgres still authoritative) |
+| `pwdreset:{token}` | 1h | Demo account password-reset token payload |
+| `pwdreset:user:{userId}` | 1h | Latest reset token id (invalidate previous) |
 
 ## What stays in Postgres
 

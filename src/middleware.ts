@@ -11,6 +11,8 @@ function isPublicPath(pathname: string) {
   if (pathname.startsWith("/api/auth/demo-login")) return true;
   if (pathname.startsWith("/sign-in")) return true;
   if (pathname.startsWith("/sign-up")) return true;
+  if (pathname.startsWith("/forgot-password")) return true;
+  if (pathname.startsWith("/reset-password")) return true;
   if (pathname.startsWith("/api/webhooks")) return true;
   if (pathname.startsWith("/monitoring")) return true;
   return false;

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -84,6 +85,14 @@ export function DemoLoginForm({ returnTo }: { returnTo: string }) {
         >
           {pending ? "Signing in…" : "Sign in with demo"}
         </Button>
+        <p className="text-center text-xs text-[#696969]">
+          <Link
+            href="/forgot-password"
+            className="underline-offset-2 hover:underline"
+          >
+            Forgot demo password?
+          </Link>
+        </p>
       </form>
     </div>
   );

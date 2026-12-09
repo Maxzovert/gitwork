@@ -15,7 +15,7 @@ export class AccountBannedError extends Error {
   ) {
     super(
       message ??
-        "This account has been restricted. Contact support if you think this is a mistake.",
+        "This account has been restricted. Contact gitwork@veriencestudio.com if you think this is a mistake.",
     );
     this.name = "AccountBannedError";
   }

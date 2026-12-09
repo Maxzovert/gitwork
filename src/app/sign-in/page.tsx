@@ -27,9 +27,17 @@ export default async function SignInPage({
       authError = "Sign-in failed. Please try again.";
     }
   }
+  if (firstParam(params.reset) === "success") {
+    authError = null;
+  }
 
   return (
     <AuthShell subtitle="Sign in to your workspace">
+      {firstParam(params.reset) === "success" ? (
+        <p className="mb-4 rounded-lg bg-[#eef6ee] px-3 py-2 text-sm text-[#1b5e20]">
+          Password updated. You can sign in now.
+        </p>
+      ) : null}
       <AuthForm
         mode="sign-in"
         returnTo={returnTo}

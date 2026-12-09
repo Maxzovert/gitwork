@@ -34,4 +34,6 @@ export const REDIS_KEYS = {
   ban: (userId: string) => `ban:${userId}`,
   oauth: (state: string) => `oauth:${state}`,
   fulfillLock: (externalId: string) => `lock:fulfill:${externalId}`,
+  passwordReset: (token: string) => `pwdreset:${token}`,
+  passwordResetUser: (userId: string) => `pwdreset:user:${userId}`,
 } as const;

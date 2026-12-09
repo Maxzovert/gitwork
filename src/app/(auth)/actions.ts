@@ -1,8 +1,18 @@
 "use server";
 
+import { compare } from "bcryptjs";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import {
+  APP_SESSION_COOKIE,
+  appSessionCookieOptions,
+  createAppSessionToken,
+} from "@/lib/app-session";
+import { rateLimit } from "@/lib/rate-limit";
 import { safeReturnTo } from "@/lib/safe-return-to";
+import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
+import { db } from "@/server/db";
 
 const DB_CONNECTION =
   process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication";
@@ -69,7 +79,9 @@ export async function signUpWithEmail(
         code?: string;
       } | null;
       if (body?.code === "user_exists" || /exist/i.test(body?.description ?? "")) {
-        return { error: "An account with this email already exists. Sign in instead." };
+        return {
+          error: "An account with this email already exists. Sign in instead.",
+        };
       }
       return {
         error:
@@ -82,7 +94,6 @@ export async function signUpWithEmail(
     return { error: "Could not reach Auth0. Try again in a moment." };
   }
 
-  // Account created — complete login via Auth0 (establishes app session cookie).
   const params = new URLSearchParams({
     returnTo,
     login_hint: email,
@@ -110,15 +121,70 @@ export async function signInWithEmail(
     return { error: "Email and password are required." };
   }
 
-  // Auth0 Next.js SDK sessions are created via the OAuth callback.
-  // Prefill email and force the login screen (no silent Google SSO).
+  const limited = await rateLimit({
+    key: `email-login:${email}`,
+    limit: 10,
+    windowMs: 15 * 60_000,
+  });
+  if (!limited.ok) {
+    return { error: "Too many sign-in attempts. Try again later." };
+  }
+
+  // Demo accounts use the same form — local password hash, app session cookie.
+  const demo = await db.user.findFirst({
+    where: {
+      emailAdress: { equals: email, mode: "insensitive" },
+      accountType: "DEMO",
+    },
+    select: {
+      id: true,
+      emailAdress: true,
+      firstName: true,
+      lastName: true,
+      imageUrl: true,
+      passwordHash: true,
+      sessionVersion: true,
+    },
+  });
+
+  if (demo?.passwordHash) {
+    const ok = await compare(password, demo.passwordHash);
+    if (!ok) {
+      return { error: "Invalid email or password." };
+    }
+
+    try {
+      await assertUserNotBanned(demo.id);
+    } catch (error) {
+      return {
+        error:
+          error instanceof AccountBannedError
+            ? error.message
+            : "This account has been restricted.",
+      };
+    }
+
+    const name =
+      [demo.firstName, demo.lastName].filter(Boolean).join(" ") || "Demo user";
+    const token = await createAppSessionToken({
+      userId: demo.id,
+      email: demo.emailAdress,
+      name,
+      picture: demo.imageUrl,
+      signedInWithGithub: false,
+      sessionVersion: demo.sessionVersion,
+    });
+
+    const jar = await cookies();
+    jar.set(APP_SESSION_COOKIE, token, appSessionCookieOptions());
+    redirect(returnTo || "/projects");
+  }
+
+  // Auth0 Database / Universal Login for regular email accounts.
   const params = new URLSearchParams({
     returnTo,
     login_hint: email,
     prompt: "login",
   });
-  // Password is not sent to Auth0 via query string — user confirms on Auth0 once,
-  // or use Database connection Universal Login with email prefilled.
-  void password;
   redirect(`/auth/login?${params.toString()}`);
 }

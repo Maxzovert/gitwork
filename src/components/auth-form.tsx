@@ -9,7 +9,6 @@ import {
   signUpWithEmail,
   type AuthActionState,
 } from "@/app/(auth)/actions";
-import { DemoLoginForm } from "@/components/demo-login-form";
 import { SignOutButton } from "@/components/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -131,7 +130,17 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
         </label>
 
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-[#696969]">Password</span>
+          <span className="flex items-center justify-between text-xs font-medium text-[#696969]">
+            Password
+            {!isSignUp ? (
+              <Link
+                href="/forgot-password"
+                className="font-normal text-[#141413] underline-offset-2 hover:underline"
+              >
+                Forgot password?
+              </Link>
+            ) : null}
+          </span>
           <Input
             name="password"
             type="password"
@@ -175,8 +184,6 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
           </>
         )}
       </p>
-
-      {!isSignUp ? <DemoLoginForm returnTo={returnTo} /> : null}
     </div>
   );
 }
