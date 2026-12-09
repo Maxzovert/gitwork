@@ -14,6 +14,8 @@ export type AppSessionPayload = {
   picture?: string | null;
   /** True when this session was established via direct GitHub OAuth login. */
   signedInWithGithub: boolean;
+  /** Must match User.sessionVersion or the JWT is rejected. */
+  sessionVersion?: number;
 };
 
 export type GithubOauthState = {
@@ -50,6 +52,7 @@ export async function createAppSessionToken(
     name: payload.name ?? null,
     picture: payload.picture ?? null,
     signedInWithGithub: payload.signedInWithGithub,
+    sessionVersion: payload.sessionVersion ?? 0,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.userId)
@@ -74,6 +77,8 @@ export async function verifyAppSessionToken(
       name: typeof payload.name === "string" ? payload.name : null,
       picture: typeof payload.picture === "string" ? payload.picture : null,
       signedInWithGithub: Boolean(payload.signedInWithGithub),
+      sessionVersion:
+        typeof payload.sessionVersion === "number" ? payload.sessionVersion : 0,
     };
   } catch {
     return null;

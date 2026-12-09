@@ -8,6 +8,7 @@ import {
 } from "@/lib/credits";
 import { notifyMeetingFinished } from "@/lib/notifications";
 import { PlanForbiddenError, getPlanEntitlements, planAllows } from "@/lib/plans";
+import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { db } from "@/server/db";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -24,11 +25,12 @@ function isAllowedMeetingUrl(url: string) {
     if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
     const cloud = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
-    if (cloud && host.endsWith("res.cloudinary.com")) {
-      return parsed.pathname.includes(`/${cloud}/`);
-    }
-    // Allow Cloudinary without cloud name configured (dev), still https-only.
-    return host.endsWith("res.cloudinary.com") || host.endsWith("cloudinary.com");
+    const isCloudinaryHost =
+      host === "res.cloudinary.com" || host.endsWith(".res.cloudinary.com");
+    if (!isCloudinaryHost) return false;
+    if (!cloud) return process.env.NODE_ENV !== "production";
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    return segments[0] === cloud;
   } catch {
     return false;
   }
@@ -41,6 +43,14 @@ export async function POST(req: NextRequest) {
 
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await assertUserNotBanned(userId);
+  } catch (error) {
+    if (error instanceof AccountBannedError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
+    throw error;
   }
   try {
     const body = await req.json();

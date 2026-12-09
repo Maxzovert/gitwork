@@ -203,12 +203,17 @@ export async function GET(request: NextRequest) {
     });
 
     if (oauthState.intent === "login") {
+      const sessionUser = await db.user.findUnique({
+        where: { id: resolvedUserId },
+        select: { sessionVersion: true },
+      });
       await setAppSessionCookie(response, {
         userId: resolvedUserId,
         email: profile.email,
         name: profile.name ?? profile.login,
         picture: profile.avatarUrl,
         signedInWithGithub: true,
+        sessionVersion: sessionUser?.sessionVersion ?? 0,
       });
     }
 

@@ -19,34 +19,37 @@ export async function upsertEncryptedGithubToken(
     throw new Error("Invalid GitHub access token");
   }
 
-  const encrypted = encryptSecret(token);
+  const encrypted = encryptSecret(token, { userId, provider: "GITHUB" });
   const lastFour = tokenLastFour(token);
 
-  // Replace prior OAuth-named rows so we don't pile up dead tokens.
-  await db.userApiToken.deleteMany({
-    where: {
-      userId,
-      provider: "GITHUB",
-      name: OAUTH_TOKEN_NAME,
-    },
-  });
+  // Atomic replace so a failed create does not leave the user without a token.
+  return await db.$transaction(async (tx) => {
+    await tx.userApiToken.deleteMany({
+      where: {
+        userId,
+        provider: "GITHUB",
+        name: OAUTH_TOKEN_NAME,
+      },
+    });
 
-  return await db.userApiToken.create({
-    data: {
-      userId,
-      name,
-      provider: "GITHUB",
-      lastFour,
-      ciphertext: encrypted.ciphertext,
-      iv: encrypted.iv,
-      authTag: encrypted.authTag,
-    },
-    select: {
-      id: true,
-      name: true,
-      provider: true,
-      lastFour: true,
-      createdAt: true,
-    },
+    return await tx.userApiToken.create({
+      data: {
+        userId,
+        name,
+        provider: "GITHUB",
+        lastFour,
+        ciphertext: encrypted.ciphertext,
+        iv: encrypted.iv,
+        authTag: encrypted.authTag,
+        keyVersion: encrypted.keyVersion ?? 1,
+      },
+      select: {
+        id: true,
+        name: true,
+        provider: true,
+        lastFour: true,
+        createdAt: true,
+      },
+    });
   });
 }

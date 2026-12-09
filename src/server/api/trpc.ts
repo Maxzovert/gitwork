@@ -12,6 +12,7 @@ import { ZodError } from "zod";
 
 import { db } from "@/server/db";
 import { getSessionUser } from "@/lib/auth0";
+import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 
 /**
  * 1. CONTEXT
@@ -89,6 +90,19 @@ const isAuthenticated = t.middleware(async ({ next, ctx }) => {
       message: "You must be logged in to do this",
     });
   }
+
+  try {
+    await assertUserNotBanned(sessionUser.userId);
+  } catch (error) {
+    if (error instanceof AccountBannedError) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: error.message,
+      });
+    }
+    throw error;
+  }
+
   return next({
     ctx: {
       ...ctx,

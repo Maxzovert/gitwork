@@ -66,6 +66,18 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const app = await readAppSessionFromCookies();
   if (!app) return null;
 
+  try {
+    const row = await db.user.findUnique({
+      where: { id: app.userId },
+      select: { sessionVersion: true },
+    });
+    if (!row || (app.sessionVersion ?? 0) !== row.sessionVersion) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
   return {
     userId: app.userId,
     email: app.email,

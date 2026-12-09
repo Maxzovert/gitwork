@@ -830,9 +830,12 @@ export async function runIncrementalIndexingJob(
 
     const maxFiles = await maxFilesForProject(projectId);
     // Do not grow past the plan file cap for brand-new paths.
+    let remainingNewSlots = Math.max(0, maxFiles - existingCount);
     const pathsToFetch = upsertCandidates.filter((path) => {
       if (existingByFilename.has(path)) return true;
-      return existingCount < maxFiles;
+      if (remainingNewSlots <= 0) return false;
+      remainingNewSlots -= 1;
+      return true;
     });
 
     const charge = await chargeIndexingCredits({

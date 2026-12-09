@@ -75,8 +75,10 @@ export async function resolveProjectGithubToken(
     return overrideToken.trim();
   }
 
+  // Deterministic: earliest OWNER by membership createdAt.
   const owner = await db.userToProject.findFirst({
     where: { projectId, role: "OWNER" },
+    orderBy: { createdAt: "asc" },
     select: { userId: true },
   });
 
@@ -85,7 +87,12 @@ export async function resolveProjectGithubToken(
     if (stored) return stored;
   }
 
-  return process.env.GITHUB_TOKEN || undefined;
+  // Never use a global server PAT for tenant-controlled repos in production.
+  if (process.env.NODE_ENV !== "production" && process.env.GITHUB_TOKEN?.trim()) {
+    return process.env.GITHUB_TOKEN.trim();
+  }
+
+  return undefined;
 }
 
 export type GithubRepoListItem = {

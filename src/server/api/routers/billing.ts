@@ -8,7 +8,12 @@ import {
   formatMoney,
   planAmountMinor,
 } from "@/lib/billing-currency";
-import { fulfillStripeCheckoutSession } from "@/lib/fulfill-stripe-checkout";
+import {
+  attachExternalId,
+  createPendingOrder,
+  fulfillByExternalId,
+} from "@/lib/payments";
+import { getPaymentProvider } from "@/lib/payments";
 import { PLAN_ENTITLEMENTS } from "@/lib/plans";
 import {
   CREDIT_PACKS,
@@ -16,7 +21,6 @@ import {
   appBaseUrl,
   getCreditPack,
   getPlanProduct,
-  getStripe,
   isStripeConfigured,
 } from "@/lib/stripe";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
@@ -126,7 +130,7 @@ export const billingRouter = createTRPCRouter({
       const userId = ctx.user.userId!;
       const sessionUser = await getSessionUser();
       const email = sessionUser?.email?.trim() || undefined;
-      const stripe = getStripe();
+      const payments = getPaymentProvider("STRIPE");
       const base = appBaseUrl();
       const currency = await billingCurrencyForUser(ctx.db, userId);
 
@@ -137,41 +141,41 @@ export const billingRouter = createTRPCRouter({
         }
 
         const unitAmount = creditPackAmountMinor(pack.id, currency);
-        const session = await stripe.checkout.sessions.create({
-          mode: "payment",
-          customer_email: email,
-          line_items: [
-            {
-              quantity: 1,
-              price_data: {
-                currency,
-                unit_amount: unitAmount,
-                product_data: {
-                  name: `${pack.name} — Gitwork AI credits`,
-                  description: pack.description,
-                },
-              },
-            },
-          ],
-          success_url: `${base}/settings?credits=success&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${base}/settings?credits=cancelled`,
+        const order = await createPendingOrder({
+          userId,
+          kind: "CREDITS",
+          productId: pack.id,
+          amountMinor: unitAmount,
+          currency,
+          credits: pack.credits,
+        });
+
+        const checkout = await payments.createCheckout({
+          orderId: order.id,
+          userId,
+          email,
+          kind: "credits",
+          productId: pack.id,
+          productName: `${pack.name} — Gitwork AI credits`,
+          description: pack.description,
+          amountMinor: unitAmount,
+          currency,
+          successUrl: `${base}/settings?credits=success&session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${base}/settings?credits=cancelled`,
           metadata: {
             type: "credits",
-            userId,
             packId: pack.id,
             credits: String(pack.credits),
             currency,
           },
-          client_reference_id: userId,
         });
 
-        if (!session.url) {
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Stripe did not return a checkout URL",
-          });
-        }
-        return { url: session.url, sessionId: session.id };
+        await attachExternalId({
+          orderId: order.id,
+          externalId: checkout.externalId,
+        });
+
+        return { url: checkout.url, sessionId: checkout.externalId };
       }
 
       const product = getPlanProduct(input.productId);
@@ -180,47 +184,45 @@ export const billingRouter = createTRPCRouter({
       }
 
       const unitAmount = planAmountMinor(product.id, currency);
-      const session = await stripe.checkout.sessions.create({
-        mode: "payment",
-        customer_email: email,
-        line_items: [
-          {
-            quantity: 1,
-            price_data: {
-              currency,
-              unit_amount: unitAmount,
-              product_data: {
-                name: product.name,
-                description: product.description,
-              },
-            },
-          },
-        ],
-        success_url: `${base}/settings?credits=success&session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${base}/settings?credits=cancelled`,
+      const order = await createPendingOrder({
+        userId,
+        kind: "PLAN",
+        productId: product.id,
+        amountMinor: unitAmount,
+        currency,
+        planTier: product.plan,
+      });
+
+      const checkout = await payments.createCheckout({
+        orderId: order.id,
+        userId,
+        email,
+        kind: "plan",
+        productId: product.id,
+        productName: product.name,
+        description: product.description,
+        amountMinor: unitAmount,
+        currency,
+        successUrl: `${base}/settings?credits=success&session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${base}/settings?credits=cancelled`,
         metadata: {
           type: "plan",
-          userId,
           productId: product.id,
           plan: product.plan,
           currency,
         },
-        client_reference_id: userId,
       });
 
-      if (!session.url) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Stripe did not return a checkout URL",
-        });
-      }
-      return { url: session.url, sessionId: session.id };
+      await attachExternalId({
+        orderId: order.id,
+        externalId: checkout.externalId,
+      });
+
+      return { url: checkout.url, sessionId: checkout.externalId };
     }),
 
   /**
-   * Dev-friendly fulfillment: when Stripe redirects back with session_id,
-   * apply the purchase without waiting for webhooks (localhost can't receive them).
-   * Idempotent with the webhook path.
+   * Fulfill after Stripe redirect. Idempotent with webhooks via PaymentOrder claim.
    */
   confirmCheckoutSession: protectedProcedure
     .input(z.object({ sessionId: z.string().min(1) }))
@@ -232,9 +234,11 @@ export const billingRouter = createTRPCRouter({
         });
       }
 
-      const stripe = getStripe();
-      const session = await stripe.checkout.sessions.retrieve(input.sessionId);
-      const result = await fulfillStripeCheckoutSession(session, {
+      const payments = getPaymentProvider("STRIPE");
+      const snapshot = await payments.retrievePayment(input.sessionId);
+      const result = await fulfillByExternalId({
+        externalId: input.sessionId,
+        snapshot,
         expectedUserId: ctx.user.userId!,
       });
 
@@ -244,7 +248,9 @@ export const billingRouter = createTRPCRouter({
             ? "Payment is not complete yet."
             : result.reason === "user_mismatch"
               ? "This checkout belongs to a different account."
-              : "Could not apply this checkout.";
+              : result.reason === "amount_mismatch"
+                ? "Payment amount did not match the order."
+                : "Could not apply this checkout.";
         throw new TRPCError({ code: "BAD_REQUEST", message });
       }
 

@@ -16,6 +16,14 @@ export class AccountBannedError extends Error {
   }
 }
 
+/** Invalidate app JWTs after ban / password reset. */
+export async function bumpSessionVersion(userId: string) {
+  await db.user.update({
+    where: { id: userId },
+    data: { sessionVersion: { increment: 1 } },
+  });
+}
+
 /**
  * Clears expired temporary bans, then throws if the user is still restricted.
  */

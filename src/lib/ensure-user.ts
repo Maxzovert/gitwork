@@ -63,9 +63,9 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
       );
     }
 
-    // Do not link/create by email unless Auth0 reports the address as verified.
+    // Require an explicit verified claim before email-based Auth0 linking.
     // (GitHub-native sessions set emailVerified=true after verified-email OAuth.)
-    if (auth0Sub && sessionUser.emailVerified === false) {
+    if (auth0Sub && sessionUser.emailVerified !== true) {
       throw new Error(
         "Verify your email address before continuing. Check your inbox, then sign in again.",
       );

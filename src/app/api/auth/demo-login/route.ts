@@ -6,11 +6,30 @@ import {
   createAppSessionToken,
   APP_SESSION_COOKIE,
 } from "@/lib/app-session";
+import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { safeReturnTo } from "@/lib/safe-return-to";
 import { db } from "@/server/db";
 
 export async function POST(request: Request) {
+  const ip = clientIpFromHeaders(request.headers);
+  const limited = rateLimit({
+    key: `demo-login:${ip}`,
+    limit: 10,
+    windowMs: 15 * 60_000,
+  });
+  if (!limited.ok) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Try again later." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
+        },
+      },
+    );
+  }
+
   let body: { email?: string; password?: string; returnTo?: string };
   try {
     body = await request.json();
@@ -29,6 +48,18 @@ export async function POST(request: Request) {
     );
   }
 
+  const accountLimited = rateLimit({
+    key: `demo-login-email:${email}`,
+    limit: 8,
+    windowMs: 15 * 60_000,
+  });
+  if (!accountLimited.ok) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Try again later." },
+      { status: 429 },
+    );
+  }
+
   const user = await db.user.findFirst({
     where: {
       emailAdress: { equals: email, mode: "insensitive" },
@@ -42,6 +73,7 @@ export async function POST(request: Request) {
       imageUrl: true,
       passwordHash: true,
       platformRole: true,
+      sessionVersion: true,
     },
   });
 
@@ -78,6 +110,7 @@ export async function POST(request: Request) {
     name,
     picture: user.imageUrl,
     signedInWithGithub: false,
+    sessionVersion: user.sessionVersion,
   });
 
   const response = NextResponse.json({ ok: true, returnTo });

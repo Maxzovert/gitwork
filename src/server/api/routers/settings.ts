@@ -8,8 +8,10 @@ import {
   normalizeCountryCode,
 } from "@/lib/billing-currency";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
+import { createGithubClient } from "@/lib/github-auth";
 import {
-  decryptSecret,
+  CURRENT_TOKEN_KEY_VERSION,
+  decryptSecretCompat,
   encryptSecret,
   tokenLastFour,
 } from "@/lib/token-crypto";
@@ -309,9 +311,31 @@ export const settingsRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = ctx.user.userId!;
+      let githubLogin: string | null = null;
+
+      if (input.provider === "GITHUB") {
+        try {
+          const client = createGithubClient(input.token);
+          const { data } = await client.rest.users.getAuthenticated();
+          githubLogin = data.login;
+          // Scope header is present for classic OAuth/PAT; fine-grained omit it.
+          const scopes = client.request as unknown as { headers?: Headers };
+          void scopes;
+        } catch {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "GitHub rejected this token. Check that it is valid and not expired or revoked.",
+          });
+        }
+      }
+
       let encrypted;
       try {
-        encrypted = encryptSecret(input.token);
+        encrypted = encryptSecret(input.token, {
+          userId,
+          provider: input.provider,
+        });
       } catch (error) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -331,6 +355,8 @@ export const settingsRouter = createTRPCRouter({
           ciphertext: encrypted.ciphertext,
           iv: encrypted.iv,
           authTag: encrypted.authTag,
+          keyVersion: encrypted.keyVersion ?? CURRENT_TOKEN_KEY_VERSION,
+          githubLogin,
         },
         select: {
           id: true,
@@ -374,11 +400,14 @@ export async function getStoredGithubPat(
   });
   if (!row) return null;
   try {
-    return decryptSecret({
-      ciphertext: row.ciphertext,
-      iv: row.iv,
-      authTag: row.authTag,
-    });
+    return decryptSecretCompat(
+      {
+        ciphertext: row.ciphertext,
+        iv: row.iv,
+        authTag: row.authTag,
+      },
+      { userId, provider: "GITHUB" },
+    );
   } catch {
     return null;
   }

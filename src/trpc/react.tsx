@@ -7,8 +7,13 @@ import { type inferRouterInputs, type inferRouterOutputs } from "@trpc/server";
 import { useState } from "react";
 import SuperJSON from "superjson";
 
+import { redactSecrets } from "@/lib/sentry-privacy";
 import { type AppRouter } from "@/server/api/root";
 import { createQueryClient } from "./query-client";
+
+function safeTrpcLog(...args: unknown[]) {
+  console.log(...args.map((arg) => redactSecrets(arg)));
+}
 
 let clientQueryClientSingleton: QueryClient | undefined = undefined;
 const getQueryClient = () => {
@@ -48,6 +53,27 @@ export function TRPCReactProvider(props: { children: React.ReactNode }) {
           enabled: (op) =>
             process.env.NODE_ENV === "development" ||
             (op.direction === "down" && op.result instanceof Error),
+          logger: (opts) => {
+            const { direction, type, path, input, result, elapsedMs, error } =
+              opts as {
+                direction: string;
+                type: string;
+                path?: string;
+                input?: unknown;
+                result?: unknown;
+                elapsedMs?: number;
+                error?: unknown;
+              };
+            if (direction === "up") {
+              safeTrpcLog(`>> ${type} #${path}`, { input: redactSecrets(input) });
+              return;
+            }
+            safeTrpcLog(
+              `<< ${type} #${path}`,
+              error ?? result,
+              elapsedMs != null ? `${elapsedMs}ms` : "",
+            );
+          },
         }),
         httpBatchStreamLink({
           transformer: SuperJSON,

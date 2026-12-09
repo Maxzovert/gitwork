@@ -70,7 +70,8 @@ import {
   listRepoTags,
   releaseTagSchema,
 } from "@/lib/github-releases";
-import { parseGithubUrl } from "@/lib/github-url";
+import { canonicalizeGithubRepoUrl, parseGithubUrl } from "@/lib/github-url";
+import { rateLimit } from "@/lib/rate-limit";
 import {
   deleteProjectWebhook,
   ensureProjectWebhook,
@@ -87,6 +88,10 @@ function createInviteToken() {
   return randomBytes(24).toString("base64url");
 }
 
+function inviteExpiresAt(hours = 72) {
+  return new Date(Date.now() + hours * 60 * 60 * 1000);
+}
+
 export const projectRouter = createTRPCRouter({
   getGithubStatus: protectedProcedure.query(async ({ ctx }) => {
     return await getGithubConnectionStatus(ctx.user.userId!);
@@ -100,17 +105,27 @@ export const projectRouter = createTRPCRouter({
   createProject: protectedProcedure
     .input(
       z.object({
-        name: z.string(),
-        githubUrl: z.string(),
-        branch: z.string().optional(),
+        name: z.string().trim().min(1).max(120),
+        githubUrl: z.string().trim().min(1).max(500),
+        branch: z.string().trim().min(1).max(255).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      let githubUrl: string;
+      try {
+        githubUrl = canonicalizeGithubRepoUrl(input.githubUrl);
+      } catch (error) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            error instanceof Error ? error.message : "Invalid GitHub URL",
+        });
+      }
 
       const project = await ctx.db.project.create({
         data: {
-          githubUrl: input.githubUrl,
+          githubUrl,
           name: input.name,
           activeBranch: input.branch,
           defaultBranch: input.branch,
@@ -121,12 +136,15 @@ export const projectRouter = createTRPCRouter({
             },
           },
         },
+        omit: {
+          webhookSecret: true,
+        },
       });
 
       // Run AI work in the background so create succeeds even if Gemini quota is hit
       void startIndexingJob({
         projectId: project.id,
-        githubUrl: input.githubUrl,
+        githubUrl,
         branch: input.branch,
         githubToken,
         triggeredByUserId: ctx.user.userId!,
@@ -290,6 +308,12 @@ export const projectRouter = createTRPCRouter({
       const project = await ctx.db.project.update({
         where: { id: input.projectId },
         data: { activeBranch: input.branch },
+        select: {
+          id: true,
+          githubUrl: true,
+          activeBranch: true,
+          lastIndexedCommitSha: true,
+        },
       });
 
       const embeddingCount = await countEmbeddingsForBranch(
@@ -366,6 +390,7 @@ export const projectRouter = createTRPCRouter({
           projectId: input.projectId,
           createdByUserId: ctx.user.userId!,
           role: "MEMBER",
+          expiresAt: inviteExpiresAt(),
         },
       });
     }),
@@ -402,6 +427,7 @@ export const projectRouter = createTRPCRouter({
           projectId: input.projectId,
           createdByUserId: ctx.user.userId!,
           role: "MEMBER",
+          expiresAt: inviteExpiresAt(),
         },
       });
     }),
@@ -474,64 +500,87 @@ export const projectRouter = createTRPCRouter({
   acceptInvite: protectedProcedure
     .input(z.object({ token: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      const invite = await ctx.db.projectInvite.findUnique({
-        where: { token: input.token },
-        include: {
-          project: true,
-        },
+      const limited = rateLimit({
+        key: `invite-accept:${ctx.user.userId}`,
+        limit: 20,
+        windowMs: 60_000,
       });
-
-      if (!invite || invite.project.deletedAt || !isActiveInvite(invite)) {
+      if (!limited.ok) {
         throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "This invite link is invalid or has expired",
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many invite attempts. Try again shortly.",
         });
       }
 
-      const existing = await ctx.db.userToProject.findUnique({
-        where: {
-          userId_projectId: {
-            userId: ctx.user.userId!,
-            projectId: invite.projectId,
+      return await ctx.db.$transaction(async (tx) => {
+        const invite = await tx.projectInvite.findUnique({
+          where: { token: input.token },
+          include: {
+            project: {
+              select: {
+                id: true,
+                deletedAt: true,
+              },
+            },
           },
-        },
-      });
-
-      if (existing) {
-        return { projectId: invite.projectId, alreadyMember: true as const };
-      }
-
-      const owner = await ctx.db.userToProject.findFirst({
-        where: { projectId: invite.projectId, role: "OWNER" },
-        orderBy: { createdAt: "asc" },
-        select: { userId: true },
-      });
-      if (owner) {
-        const ownerUser = await ctx.db.user.findUnique({
-          where: { id: owner.userId },
-          select: { plan: true },
         });
-        const seats = getPlanEntitlements(ownerUser?.plan).seats;
-        const memberCount = await ctx.db.userToProject.count({
-          where: { projectId: invite.projectId },
-        });
-        if (memberCount >= seats) {
+
+        if (!invite || invite.project.deletedAt || !isActiveInvite(invite)) {
           throw new TRPCError({
-            code: "FORBIDDEN",
-            message: `This project's plan allows ${seats} seat${seats === 1 ? "" : "s"}. Upgrade for more seats.`,
+            code: "NOT_FOUND",
+            message: "This invite link is invalid or has expired",
           });
         }
-      }
 
-      await ctx.db.userToProject.create({
-        data: {
-          userId: ctx.user.userId!,
-          projectId: invite.projectId,
-          role: invite.role,
-        },
+        // Serialize seat checks per project.
+        await tx.$executeRaw`SELECT id FROM "Project" WHERE id = ${invite.projectId} FOR UPDATE`;
+
+        const existing = await tx.userToProject.findUnique({
+          where: {
+            userId_projectId: {
+              userId: ctx.user.userId!,
+              projectId: invite.projectId,
+            },
+          },
+        });
+
+        if (existing) {
+          return { projectId: invite.projectId, alreadyMember: true as const };
+        }
+
+        const owner = await tx.userToProject.findFirst({
+          where: { projectId: invite.projectId, role: "OWNER" },
+          orderBy: { createdAt: "asc" },
+          select: { userId: true },
+        });
+        if (owner) {
+          const ownerUser = await tx.user.findUnique({
+            where: { id: owner.userId },
+            select: { plan: true, creditPeriodEndsAt: true },
+          });
+          // Expiry is enforced via ensureCreditPeriod elsewhere; seats use stored plan.
+          const seats = getPlanEntitlements(ownerUser?.plan).seats;
+          const memberCount = await tx.userToProject.count({
+            where: { projectId: invite.projectId },
+          });
+          if (memberCount >= seats) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: `This project's plan allows ${seats} seat${seats === 1 ? "" : "s"}. Upgrade for more seats.`,
+            });
+          }
+        }
+
+        await tx.userToProject.create({
+          data: {
+            userId: ctx.user.userId!,
+            projectId: invite.projectId,
+            role: invite.role,
+          },
+        });
+
+        return { projectId: invite.projectId, alreadyMember: false as const };
       });
-
-      return { projectId: invite.projectId, alreadyMember: false as const };
     }),
 
   updateMemberRole: protectedProcedure
@@ -660,6 +709,11 @@ export const projectRouter = createTRPCRouter({
       return await ctx.db.project.update({
         where: { id: input.projectId },
         data: { deletedAt: new Date() },
+        select: {
+          id: true,
+          name: true,
+          deletedAt: true,
+        },
       });
     }),
 
@@ -1859,6 +1913,14 @@ export const projectRouter = createTRPCRouter({
         input.projectId,
         ctx.user.userId!,
       );
+      const { getUserBilling } = await import("@/lib/credits");
+      const billing = await getUserBilling(ctx.user.userId!);
+      if (billing.plan === "FREE") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: new PlanForbiddenError("Release notes", "Pro").message,
+        });
+      }
       const project = membership.project;
       const githubToken = await resolveProjectGithubToken(input.projectId);
       const head =
@@ -1918,7 +1980,7 @@ export const projectRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const membership = await requireProjectMember(
+      const membership = await requireProjectOwner(
         ctx.db,
         input.projectId,
         ctx.user.userId!,
@@ -1945,13 +2007,13 @@ export const projectRouter = createTRPCRouter({
         projectId: z.string().min(1),
         tag: releaseTagSchema,
         name: z.string().min(1).max(200),
-        body: z.string().min(1),
+        body: z.string().min(1).max(50_000),
         /** Branch, tag, or SHA the tag should point at if it doesn't exist yet. */
         target: z.string().min(1).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const membership = await requireProjectMember(
+      const membership = await requireProjectOwner(
         ctx.db,
         input.projectId,
         ctx.user.userId!,

@@ -111,10 +111,14 @@ model User {
     /// ISO 3166-1 alpha-2. Drives billing currency (null → detect / USD default).
     preferredCountry String? @db.VarChar(2)
 
+    /// Incremented on ban / password reset to invalidate app JWTs.
+    sessionVersion Int @default(0)
+
     userToProjects     userToProject[]
     questionsAsked     Question[]
     questionThreads    QuestionThread[]
     invitesCreated     ProjectInvite[]
+    paymentOrders      PaymentOrder[]
     meetingsCreated    Meeting[]
     indexingJobs       IndexingJob[]
     settings           UserSettings?
@@ -178,6 +182,10 @@ model UserApiToken {
     ciphertext String
     iv         String
     authTag    String
+    /// Encryption key version for rotation (AAD-bound).
+    keyVersion Int @default(1)
+    /// GitHub login verified at save time (optional).
+    githubLogin String?
 
     userId String
     user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -274,6 +282,61 @@ model CreditTransaction {
 
     @@index([userId, createdAt])
     @@index([projectId])
+    @@index([referenceId])
+}
+
+enum PaymentProviderKind {
+    STRIPE
+    RAZORPAY
+    CASHFREE
+    PADDLE
+}
+
+enum PaymentOrderKind {
+    CREDITS
+    PLAN
+}
+
+enum PaymentOrderStatus {
+    PENDING
+    PAID
+    FULFILLED
+    FAILED
+    CANCELLED
+}
+
+/// Canonical local order — fulfillment never trusts provider metadata alone.
+model PaymentOrder {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    provider   PaymentProviderKind
+    /// Provider checkout / payment id (e.g. Stripe session id). Unique per provider.
+    externalId String?
+    /// Provider webhook / event id for delivery idempotency.
+    providerEventId String?
+
+    kind       PaymentOrderKind
+    status     PaymentOrderStatus @default(PENDING)
+
+    productId  String
+    /// Expected amount in minor units (cents/paise).
+    amountMinor Int
+    currency   String @db.VarChar(3)
+    /// For CREDITS: credits to grant. For PLAN: ignored (use planTier).
+    credits    Int?
+    planTier   PlanTier?
+
+    userId String
+    user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    fulfilledAt DateTime?
+
+    @@unique([provider, externalId])
+    @@unique([provider, providerEventId])
+    @@index([userId, createdAt])
+    @@index([status])
 }
 
 model userToProject {

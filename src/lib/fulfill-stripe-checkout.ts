@@ -1,105 +1,36 @@
 import type Stripe from "stripe";
 
-import { applyPlanPurchase, grantCredits } from "@/lib/credits";
-import { getCreditPack, getPlanProduct } from "@/lib/stripe";
-
-export type FulfillResult =
-  | {
-      ok: true;
-      kind: "plan";
-      userId: string;
-      plan: "BASIC" | "PRO";
-      sessionId: string;
-    }
-  | {
-      ok: true;
-      kind: "credits";
-      userId: string;
-      credits: number;
-      granted: number;
-      balance: number;
-      sessionId: string;
-    }
-  | {
-      ok: false;
-      reason:
-        | "not_paid"
-        | "missing_user"
-        | "user_mismatch"
-        | "invalid_credits"
-        | "unknown_type";
-      sessionId: string;
-    };
+import { fulfillByExternalId, type FulfillResult } from "@/lib/payments/fulfill";
 
 /**
- * Apply credits / plan from a paid Checkout Session.
- * Idempotent via CreditTransaction.referenceId = session.id.
+ * Adapter for legacy call sites. Prefer PaymentProvider + fulfillByExternalId.
+ * Idempotent via PaymentOrder claim.
  */
 export async function fulfillStripeCheckoutSession(
   session: Stripe.Checkout.Session,
-  options?: { expectedUserId?: string },
+  options?: { expectedUserId?: string; providerEventId?: string | null },
 ): Promise<FulfillResult> {
-  const sessionId = session.id;
-
-  if (session.payment_status !== "paid") {
-    return { ok: false, reason: "not_paid", sessionId };
+  const metadata: Record<string, string> = {};
+  if (session.metadata) {
+    for (const [key, value] of Object.entries(session.metadata)) {
+      if (typeof value === "string") metadata[key] = value;
+    }
   }
 
-  const userId =
-    session.metadata?.userId || session.client_reference_id || null;
-  if (!userId) {
-    return { ok: false, reason: "missing_user", sessionId };
-  }
-
-  if (options?.expectedUserId && options.expectedUserId !== userId) {
-    return { ok: false, reason: "user_mismatch", sessionId };
-  }
-
-  const type = session.metadata?.type ?? "credits";
-
-  if (type === "plan") {
-    const productId = session.metadata?.productId;
-    const product = productId ? getPlanProduct(productId) : null;
-    const plan =
-      product?.plan ??
-      (session.metadata?.plan === "PRO" ? "PRO" : "BASIC");
-
-    await applyPlanPurchase({
-      userId,
-      plan,
-      referenceId: sessionId,
-    });
-
-    return { ok: true, kind: "plan", userId, plan, sessionId };
-  }
-
-  if (type !== "credits") {
-    return { ok: false, reason: "unknown_type", sessionId };
-  }
-
-  const packId = session.metadata?.packId;
-  const creditsFromMeta = Number(session.metadata?.credits ?? 0);
-  const pack = packId ? getCreditPack(packId) : null;
-  const credits = pack?.credits ?? creditsFromMeta;
-
-  if (!credits || credits <= 0) {
-    return { ok: false, reason: "invalid_credits", sessionId };
-  }
-
-  const result = await grantCredits({
-    userId,
-    amount: credits,
-    referenceId: sessionId,
-    reason: "GRANT",
+  return fulfillByExternalId({
+    externalId: session.id,
+    expectedUserId: options?.expectedUserId,
+    providerEventId: options?.providerEventId,
+    snapshot: {
+      provider: "STRIPE",
+      externalId: session.id,
+      paid: session.payment_status === "paid",
+      amountMinor: session.amount_total,
+      currency: session.currency?.toLowerCase() ?? null,
+      metadata,
+      raw: session,
+    },
   });
-
-  return {
-    ok: true,
-    kind: "credits",
-    userId,
-    credits,
-    granted: result.granted,
-    balance: result.balance,
-    sessionId,
-  };
 }
+
+export type { FulfillResult };

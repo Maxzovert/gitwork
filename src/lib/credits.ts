@@ -50,8 +50,9 @@ export async function getBalance(userId: string) {
 }
 
 /**
- * Refresh BASIC/PRO allotments when the 30-day period ends.
- * FREE is lifetime — never auto-wipe balance (zero credits only blocks new AI work).
+ * Enforce 30-day paid pass expiry.
+ * When BASIC/PRO period ends → downgrade to FREE and keep remaining credits
+ * (no silent paid refill). FREE is lifetime.
  */
 export async function ensureCreditPeriod(userId: string) {
   const user = await db.user.findUnique({
@@ -80,23 +81,54 @@ export async function ensureCreditPeriod(userId: string) {
     return user;
   }
 
-  const days = entitlements.credits.days ?? 30;
   const now = new Date();
   const ended =
-    !user.creditPeriodEndsAt || user.creditPeriodEndsAt.getTime() <= now.getTime();
+    !user.creditPeriodEndsAt ||
+    user.creditPeriodEndsAt.getTime() <= now.getTime();
 
   if (!ended) return user;
 
-  const periodEnd = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
-  const allotment = entitlements.credits.amount;
-
+  // Conditional update avoids concurrent double-expiry races.
   const updated = await db.$transaction(async (tx) => {
-    const row = await tx.user.update({
-      where: { id: userId },
-      data: {
-        credits: allotment,
-        creditPeriodEndsAt: periodEnd,
+    const claimed = await tx.user.updateMany({
+      where: {
+        id: userId,
+        plan: user.plan,
+        OR: [
+          { creditPeriodEndsAt: null },
+          { creditPeriodEndsAt: { lte: now } },
+        ],
       },
+      data: {
+        plan: "FREE",
+        creditPeriodEndsAt: null,
+      },
+    });
+
+    if (claimed.count === 0) {
+      return tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: {
+          id: true,
+          plan: true,
+          credits: true,
+          creditPeriodEndsAt: true,
+        },
+      });
+    }
+
+    await tx.planChange.create({
+      data: {
+        userId,
+        fromPlan: user.plan,
+        toPlan: "FREE",
+        reason: "period_expired",
+        periodEndsAt: user.creditPeriodEndsAt,
+      },
+    });
+
+    return tx.user.findUniqueOrThrow({
+      where: { id: userId },
       select: {
         id: true,
         plan: true,
@@ -104,21 +136,15 @@ export async function ensureCreditPeriod(userId: string) {
         creditPeriodEndsAt: true,
       },
     });
-
-    await tx.creditTransaction.create({
-      data: {
-        userId,
-        amount: allotment,
-        balanceAfter: row.credits,
-        reason: "PLAN_ALLOTMENT",
-        referenceId: `period:${periodEnd.toISOString()}`,
-      },
-    });
-
-    return row;
   });
 
   return updated;
+}
+
+/** Effective entitlements after enforcing period expiry. */
+export async function effectiveEntitlements(userId: string) {
+  const billing = await getUserBilling(userId);
+  return billing.entitlements;
 }
 
 export async function getUserBilling(userId: string) {
@@ -348,20 +374,24 @@ export async function applyPlanPurchase(params: {
       select: { plan: true, credits: true },
     });
 
+    // Preserve unused purchased/top-up credits above the new allotment.
+    const nextCredits = Math.max(before.credits, allotment);
+
     const row = await tx.user.update({
       where: { id: params.userId },
       data: {
         plan: params.plan,
-        credits: allotment,
+        credits: nextCredits,
         creditPeriodEndsAt: periodEnd,
       },
       select: { credits: true },
     });
 
+    const granted = Math.max(0, nextCredits - before.credits);
     await tx.creditTransaction.create({
       data: {
         userId: params.userId,
-        amount: allotment,
+        amount: granted,
         balanceAfter: row.credits,
         reason: "PLAN_ALLOTMENT",
         referenceId: params.referenceId,

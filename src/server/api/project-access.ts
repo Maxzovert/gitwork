@@ -4,6 +4,27 @@ import type { db as Db } from "@/server/db";
 
 type DbClient = typeof Db;
 
+/** Safe project fields for API responses — never includes webhookSecret. */
+export const projectPublicSelect = {
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+  name: true,
+  githubUrl: true,
+  defaultBranch: true,
+  activeBranch: true,
+  lastIndexedAt: true,
+  lastIndexedCommitSha: true,
+  githubWebhookId: true,
+  overview: true,
+  overviewGeneratedAt: true,
+  overviewCommitSha: true,
+  architecture: true,
+  architectureGeneratedAt: true,
+  architectureCommitSha: true,
+  deletedAt: true,
+} as const;
+
 export async function requireProjectMember(
   db: DbClient,
   projectId: string,
@@ -16,7 +37,9 @@ export async function requireProjectMember(
       project: { deletedAt: null },
     },
     include: {
-      project: true,
+      project: {
+        select: projectPublicSelect,
+      },
     },
   });
 
