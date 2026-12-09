@@ -9,6 +9,7 @@ import {
   signUpWithEmail,
   type AuthActionState,
 } from "@/app/(auth)/actions";
+import { PasswordInput } from "@/components/password-input";
 import { SignOutButton } from "@/components/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -141,9 +142,8 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
               </Link>
             ) : null}
           </span>
-          <Input
+          <PasswordInput
             name="password"
-            type="password"
             required
             autoComplete={isSignUp ? "new-password" : "current-password"}
             placeholder={isSignUp ? "At least 8 characters" : "Your password"}

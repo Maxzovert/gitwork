@@ -7,8 +7,8 @@ import {
   completeForgotPasswordAction,
   type PasswordResetState,
 } from "@/app/(auth)/password-reset-actions";
+import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 
 function SubmitButton() {
   const { pending } = useFormStatus();
@@ -34,9 +34,8 @@ export function ResetPasswordForm({ token }: { token: string }) {
       <input type="hidden" name="token" value={token} />
       <label className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-[#696969]">New password</span>
-        <Input
+        <PasswordInput
           name="password"
-          type="password"
           required
           minLength={8}
           autoComplete="new-password"
@@ -48,9 +47,8 @@ export function ResetPasswordForm({ token }: { token: string }) {
         <span className="text-xs font-medium text-[#696969]">
           Confirm password
         </span>
-        <Input
+        <PasswordInput
           name="confirm"
-          type="password"
           required
           minLength={8}
           autoComplete="new-password"
