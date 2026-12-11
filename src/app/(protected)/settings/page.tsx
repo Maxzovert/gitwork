@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   Plus,
+  ShieldCheck,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import { DeleteProjectDialog } from "@/components/delete-project-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeSelect } from "@/components/ui/theme-select";
 import { GithubTokenGuide } from "@/components/github-token-guide";
+import { AccountSecurityPanel } from "@/components/settings/account-security";
 import {
   CountryCombobox,
   ProfileAvatar,
@@ -42,6 +44,7 @@ import { cn } from "@/lib/utils";
 
 type SettingsTab =
   | "profile"
+  | "security"
   | "plan"
   | "notifications"
   | "tokens"
@@ -60,6 +63,7 @@ const ACCOUNT_NAV: {
   icon: typeof UserRound;
 }[] = [
   { id: "profile", label: "Profile", icon: UserRound },
+  { id: "security", label: "Account & security", icon: ShieldCheck },
   { id: "plan", label: "Plan & billing", icon: CreditCard },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "tokens", label: "API tokens", icon: KeyRound },
@@ -113,6 +117,12 @@ const TAB_META: Record<
     title: "Profile settings",
     description: "Manage your personal information and regional preferences.",
   },
+  security: {
+    crumb: "Settings / Account & security",
+    title: "Account & security",
+    description:
+      "Connect Google, add a password, and turn on two-factor authentication.",
+  },
   plan: {
     crumb: "Settings / Plan & billing",
     title: "Plan & billing",
@@ -148,6 +158,7 @@ function parseTab(raw: string | null): SettingsTab {
   if (
     raw === "plan" ||
     raw === "profile" ||
+    raw === "security" ||
     raw === "notifications" ||
     raw === "tokens" ||
     raw === "project"
@@ -481,6 +492,12 @@ export default function SettingsPage() {
             }
           />
 
+          {activeTab === "security" ? (
+            <div className="space-y-6" role="tabpanel">
+              <AccountSecurityPanel />
+            </div>
+          ) : null}
+
           {activeTab === "profile" ? (
             <div className="space-y-6" role="tabpanel">
               <SettingsCard
@@ -514,6 +531,14 @@ export default function SettingsPage() {
                           <p className="mt-1 text-[12px] text-[#737373]">
                             Signed in with{" "}
                             {profile?.authProviders.join(" · ")}
+                            {" · "}
+                            <button
+                              type="button"
+                              className="font-medium text-[#171717] underline-offset-2 hover:underline"
+                              onClick={() => setTab("security")}
+                            >
+                              Manage sign-in
+                            </button>
                           </p>
                         ) : null}
                       </div>

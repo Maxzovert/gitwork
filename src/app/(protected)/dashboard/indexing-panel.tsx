@@ -1,11 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import {
+  CalendarDays,
+  Clock,
+  FileText,
+  GitBranch,
+  Layers,
+  RefreshCw,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import useProjects from "@/hooks/use-projects";
 import { api } from "@/trpc/react";
+import { formatDateAndTime } from "@/lib/format-datetime";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ThemeSelect } from "@/components/ui/theme-select";
@@ -84,41 +92,58 @@ export default function IndexingPanel({ className }: { className?: string }) {
   if (!project) return null;
 
   const job = indexingStatus.data?.job;
-  const jobRunning =
-    job?.status === "QUEUED" || job?.status === "PROCESSING";
+  const jobRunning = job?.status === "QUEUED" || job?.status === "PROCESSING";
   const isIndexing = startIndexing.isPending || jobRunning;
+  const indexed = formatDateAndTime(
+    indexingStatus.data?.project?.lastIndexedAt,
+  );
+  const activeBranch =
+    indexingStatus.data?.project?.activeBranch ??
+    branches.data?.defaultBranch ??
+    "Unknown";
 
   return (
     <div
       className={cn(
-        "rounded-xl border border-dust bg-lifted p-3.5",
+        "border-dust bg-lifted relative overflow-hidden rounded-2xl border p-5 shadow-[0_1px_2px_rgba(20,20,19,0.04),0_8px_24px_-16px_rgba(20,20,19,0.18)]",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-medium text-ink">Indexing</p>
-            <StatusBadge
-              status={indexingStatus.data?.job?.status ?? "IDLE"}
-            />
-          </div>
-          <p className="text-xs text-slate">
-            Active branch:{" "}
-            {indexingStatus.data?.project?.activeBranch ??
-              branches.data?.defaultBranch ??
-              "Unknown"}
-            {indexingStatus.data?.project?.lastIndexedAt
-              ? ` · Last indexed ${new Date(
-                  indexingStatus.data.project.lastIndexedAt,
-                ).toLocaleString()}`
-              : ""}
-            {" · "}
-            Webhook pushes re-index this branch
+      <svg
+        aria-hidden
+        viewBox="0 0 400 200"
+        preserveAspectRatio="none"
+        className="text-ghost pointer-events-none absolute right-0 bottom-0 h-3/4 w-1/2"
+      >
+        <path
+          d="M400 0 C330 60 300 110 220 130 C150 148 80 150 0 200 L400 200 Z"
+          fill="currentColor"
+          opacity="0.35"
+        />
+        <path
+          d="M400 70 C340 110 300 150 230 165 C170 178 110 185 60 200 L400 200 Z"
+          fill="currentColor"
+          opacity="0.45"
+        />
+      </svg>
+
+      <div className="relative flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <span className="border-dust bg-ghost/60 text-ink flex size-10 shrink-0 items-center justify-center rounded-xl border">
+            <Layers className="size-5" aria-hidden />
+          </span>
+          <p className="font-display text-ink text-xl font-semibold tracking-[-0.02em]">
+            Indexing
           </p>
+          <StatusBadge
+            withIcon
+            status={indexingStatus.data?.job?.status ?? "IDLE"}
+            className="rounded-full px-2.5 py-1 text-sm"
+          />
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="sm:border-dust flex flex-wrap items-center gap-3 sm:border-l sm:pl-6">
           <ThemeSelect
+            icon={<GitBranch aria-hidden />}
             aria-label="Branch"
             value={selectedBranch}
             onChange={onBranchChange}
@@ -128,7 +153,7 @@ export default function IndexingPanel({ className }: { className?: string }) {
               startIndexing.isPending ||
               updateActiveBranch.isPending
             }
-            className="min-w-[8.5rem]"
+            className="min-w-[11rem] [&>button]:h-11 [&>button]:rounded-xl [&>button]:bg-white/70 [&>button]:font-medium"
             placeholder={branches.isFetching ? "Loading…" : "No branches"}
             options={(branches.data?.branches ?? []).map((branchName) => ({
               value: branchName,
@@ -138,6 +163,7 @@ export default function IndexingPanel({ className }: { className?: string }) {
           <Button
             type="button"
             variant="outline"
+            className="border-ink h-11 rounded-xl px-4 font-semibold"
             disabled={
               !project?.id ||
               membership.data?.role !== "OWNER" ||
@@ -163,19 +189,58 @@ export default function IndexingPanel({ className }: { className?: string }) {
         </div>
       </div>
 
+      <div className="relative mt-5 space-y-4">
+        {indexed ? (
+          <time
+            dateTime={indexed.iso}
+            className="flex flex-wrap items-stretch gap-y-3"
+          >
+            <span className="pr-8">
+              <span className="text-slate flex items-center gap-2 text-xs font-medium tracking-[0.06em] uppercase">
+                <CalendarDays className="text-ink/80 size-4 shrink-0" aria-hidden />
+                Date
+              </span>
+              <span className="text-ink mt-1 block text-base font-semibold tabular-nums">
+                {indexed.dateLabel}
+              </span>
+            </span>
+            <span className="border-dust border-l pl-8">
+              <span className="text-slate flex items-center gap-2 text-xs font-medium tracking-[0.06em] uppercase">
+                <Clock className="text-ink/80 size-4 shrink-0" aria-hidden />
+                Time
+              </span>
+              <span className="text-ink mt-1 block text-base font-semibold tabular-nums">
+                {indexed.timeLabel}
+              </span>
+            </span>
+          </time>
+        ) : (
+          <p className="text-slate flex items-center gap-3 text-sm">
+            <CalendarDays className="size-5 shrink-0" aria-hidden />
+            Not indexed yet
+          </p>
+        )}
+        <p className="text-slate flex items-center gap-3 text-sm">
+          <GitBranch className="text-ink/80 size-5 shrink-0" aria-hidden />
+          <span>
+            Branch {activeBranch}
+            <span className="mx-2">·</span>
+            Webhook pushes re-index this branch
+          </span>
+        </p>
+      </div>
+
       {job ? (
-        <div className="mt-3 space-y-2">
-          <div className="h-2 overflow-hidden rounded-full bg-ghost">
+        <div className="relative mt-2.5 space-y-3">
+          <div className="bg-ghost h-2.5 overflow-hidden rounded-full">
             <div
-              className="h-full bg-ink transition-all"
+              className="bg-ink h-full transition-all"
               style={{
                 width: `${
                   job.totalFiles
                     ? Math.max(
                         6,
-                        Math.round(
-                          (job.processedFiles / job.totalFiles) * 100,
-                        ),
+                        Math.round((job.processedFiles / job.totalFiles) * 100),
                       )
                     : 0
                 }%`,
@@ -183,14 +248,17 @@ export default function IndexingPanel({ className }: { className?: string }) {
             />
           </div>
           <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-            <p className="text-xs text-slate">
-              {job.mode === "INCREMENTAL" ? "Incremental" : "Full"} ·{" "}
-              {job.processedFiles}/{job.totalFiles || 0} files processed
-              {job.failedFiles ? ` · ${job.failedFiles} failed` : ""}
-              {job.mode === "INCREMENTAL"
-                ? ` · +${job.addedFiles ?? 0} ~${job.modifiedFiles ?? 0} −${job.removedFiles ?? 0}`
-                : ""}
-              {job.branch ? ` · Branch ${job.branch}` : ""}
+            <p className="text-slate flex items-center gap-3 text-sm">
+              <FileText className="text-ink/80 size-5 shrink-0" aria-hidden />
+              <span>
+                {job.mode === "INCREMENTAL" ? "Incremental" : "Full"} ·{" "}
+                {job.processedFiles}/{job.totalFiles || 0} files processed
+                {job.failedFiles ? ` · ${job.failedFiles} failed` : ""}
+                {job.mode === "INCREMENTAL"
+                  ? ` · +${job.addedFiles ?? 0} ~${job.modifiedFiles ?? 0} −${job.removedFiles ?? 0}`
+                  : ""}
+                {job.branch ? ` · Branch ${job.branch}` : ""}
+              </span>
             </p>
             {isIndexing ? (
               <ProcessingWaitHint
@@ -203,11 +271,11 @@ export default function IndexingPanel({ className }: { className?: string }) {
             ) : null}
           </div>
           {job.errorMessage ? (
-            <p className="text-xs text-signal">{job.errorMessage}</p>
+            <p className="text-signal text-xs">{job.errorMessage}</p>
           ) : null}
         </div>
       ) : isIndexing ? (
-        <div className="mt-3">
+        <div className="relative mt-5">
           <ProcessingWaitHint
             active
             upgradeAfterMs={12_000}

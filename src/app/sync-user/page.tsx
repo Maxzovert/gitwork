@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
 import { WorkspaceLoader } from "@/components/workspace-loader";
+
 import { completeUserSync } from "./actions";
 
 const STEPS = [
@@ -16,8 +17,9 @@ const STEPS = [
 
 const SYNC_TIMEOUT_MS = 12_000;
 
-export default function SyncUserPage() {
+function SyncUserInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [progress, setProgress] = useState(8);
   const [message, setMessage] = useState("Signing you in…");
 
@@ -48,7 +50,9 @@ export default function SyncUserPage() {
       finish("/projects");
     }, SYNC_TIMEOUT_MS);
 
-    void completeUserSync()
+    const googleLinked = searchParams.get("google") === "linked";
+
+    void completeUserSync({ googleLinked })
       .then((result) => {
         if (result.error) {
           toast.error(result.error);
@@ -66,7 +70,7 @@ export default function SyncUserPage() {
       window.clearInterval(tick);
       window.clearTimeout(timeout);
     };
-  }, [router]);
+  }, [router, searchParams]);
 
   return (
     <WorkspaceLoader
@@ -74,5 +78,21 @@ export default function SyncUserPage() {
       message={message}
       progress={progress}
     />
+  );
+}
+
+export default function SyncUserPage() {
+  return (
+    <Suspense
+      fallback={
+        <WorkspaceLoader
+          title="Welcome in"
+          message="Signing you in…"
+          progress={18}
+        />
+      }
+    >
+      <SyncUserInner />
+    </Suspense>
   );
 }

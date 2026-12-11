@@ -1,13 +1,21 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
+  Boxes,
+  ChevronRight,
+  Database,
   ExternalLink,
+  FileCode2,
+  FolderGit2,
   Layers,
   Network,
   RefreshCw,
+  Server,
   Shield,
+  TestTube2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -23,27 +31,74 @@ import { api } from "@/trpc/react";
 import { requiredPlanForFeature } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 
-function SeverityBadge({
-  severity,
-}: {
-  severity: "low" | "medium" | "high";
-}) {
+function SeverityBadge({ severity }: { severity: "low" | "medium" | "high" }) {
   const styles =
     severity === "high"
-      ? "bg-red-500/10 text-red-700 ring-red-500/20"
+      ? "bg-signal/10 text-signal ring-signal/20"
       : severity === "medium"
-        ? "bg-amber-500/10 text-amber-700 ring-amber-500/20"
+        ? "bg-arc/15 text-clay ring-arc/30"
         : "bg-emerald-500/10 text-emerald-700 ring-emerald-500/20";
   return (
     <span
       className={cn(
-        "inline-flex rounded-md px-2 py-0.5 text-xs font-medium capitalize ring-1 ring-inset",
+        "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ring-inset",
         styles,
       )}
     >
       {severity}
     </span>
   );
+}
+
+function SectionTitle({
+  icon: Icon,
+  children,
+}: {
+  icon: typeof Layers;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className="border-dust bg-ghost/50 text-ink flex size-8 shrink-0 items-center justify-center rounded-lg border">
+        <Icon className="size-4" aria-hidden />
+      </span>
+      <h2 className="font-display text-ink text-lg tracking-[-0.02em]">
+        {children}
+      </h2>
+    </div>
+  );
+}
+
+function Card({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "border-dust rounded-2xl border bg-white p-5 shadow-[0_1px_2px_rgba(20,20,19,0.03)]",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function moduleIcon(name: string) {
+  const key = name.toLowerCase();
+  if (key.includes("auth") || key.includes("security")) return Shield;
+  if (key.includes("data") || key.includes("db") || key.includes("prisma"))
+    return Database;
+  if (key.includes("api") || key.includes("webhook") || key.includes("server"))
+    return Server;
+  if (key.includes("test")) return TestTube2;
+  if (key.includes("dash") || key.includes("ui") || key.includes("app"))
+    return Boxes;
+  return FolderGit2;
 }
 
 export default function ArchitecturePage() {
@@ -99,6 +154,12 @@ export default function ArchitecturePage() {
     return null;
   }, [entitlements.architecture]);
 
+  const apiColumns = useMemo(() => {
+    const apis = architecture?.apis ?? [];
+    const mid = Math.ceil(apis.length / 2);
+    return [apis.slice(0, mid), apis.slice(mid)] as const;
+  }, [architecture?.apis]);
+
   if (!projectId || !project) {
     return (
       <EmptyState
@@ -120,13 +181,10 @@ export default function ArchitecturePage() {
               type="button"
               disabled={generate.isPending}
               onClick={() => generate.mutate({ projectId })}
-              className="rounded-[20px]"
+              className="rounded-xl"
             >
               <RefreshCw
-                className={cn(
-                  "size-4",
-                  generate.isPending && "animate-spin",
-                )}
+                className={cn("size-4", generate.isPending && "animate-spin")}
               />
               {architecture ? "Refresh analysis" : "Generate analysis"}
             </Button>
@@ -145,9 +203,9 @@ export default function ArchitecturePage() {
       ) : (
         <>
           {depthLabel ? (
-            <p className="text-xs text-[#696969]">
+            <p className="text-slate text-xs">
               Plan depth:{" "}
-              <span className="font-medium text-[#141413]">{depthLabel}</span>
+              <span className="text-ink font-medium">{depthLabel}</span>
               {entitlements.architecture === "limited"
                 ? " · Upgrade to Plus for deeper deps, testing, and infra notes"
                 : null}
@@ -155,13 +213,13 @@ export default function ArchitecturePage() {
           ) : null}
 
           {query.data?.stale ? (
-            <p className="rounded-xl border border-[#d1cdc7] bg-[#fff8f4] px-4 py-3 text-sm text-[#6b3d26]">
+            <p className="border-dust rounded-xl border bg-[#fff8f4] px-4 py-3 text-sm text-[#6b3d26]">
               The repo was re-indexed after this analysis. Refresh to update it.
             </p>
           ) : null}
 
           {generate.isPending ? (
-            <div className="space-y-3 rounded-2xl border border-[#d1cdc7] bg-white p-5">
+            <Card className="space-y-3">
               <Skeleton className="h-5 w-48" />
               <Skeleton className="h-24 w-full" />
               <ProcessingWaitHint
@@ -169,11 +227,12 @@ export default function ArchitecturePage() {
                 upgradeAfterMs={10_000}
                 label="Analyzing architecture"
               />
-            </div>
+            </Card>
           ) : query.isLoading ? (
             <div className="space-y-3">
               <Skeleton className="h-28 w-full rounded-2xl" />
               <Skeleton className="h-40 w-full rounded-2xl" />
+              <Skeleton className="h-32 w-full rounded-2xl" />
             </div>
           ) : !architecture ? (
             <EmptyState
@@ -191,146 +250,204 @@ export default function ArchitecturePage() {
               }
             />
           ) : (
-            <div className="space-y-6">
-              <section className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
-                <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                  Summary
-                </h2>
-                <p className="mt-2 text-sm leading-relaxed text-[#696969]">
-                  {architecture.summary}
-                </p>
-                {architecture.stack?.length ? (
+            <div className="space-y-8">
+              <section className="space-y-3">
+                <SectionTitle icon={Layers}>Summary</SectionTitle>
+                <Card>
+                  <p className="text-slate text-sm leading-relaxed">
+                    {architecture.summary}
+                  </p>
                   <div className="mt-4 flex flex-wrap gap-2">
-                    {architecture.stack.map((item) => (
-                      <span
-                        key={item}
-                        className="rounded-md bg-[#f3f0ee] px-2 py-1 text-xs font-medium text-[#141413]"
-                      >
-                        {item}
+                    {architecture.stack?.length ? (
+                      architecture.stack.map((item) => (
+                        <span
+                          key={item}
+                          className="border-dust bg-ghost/70 text-ink rounded-full border px-3 py-1 text-xs font-medium"
+                        >
+                          {item}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-slate text-xs">
+                        Stack badges were not inferred from the index.
                       </span>
-                    ))}
+                    )}
                   </div>
-                ) : null}
+                </Card>
               </section>
 
               <section className="space-y-3">
-                <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                  Modules
-                </h2>
-                <div className="grid gap-3 md:grid-cols-2">
-                  {architecture.modules.map((mod) => (
-                    <article
-                      key={mod.name}
-                      className="rounded-2xl border border-[#d1cdc7] bg-white p-4"
-                    >
-                      <h3 className="text-sm font-semibold text-[#141413]">
-                        {mod.name}
-                      </h3>
-                      <p className="mt-1 text-sm text-[#696969]">{mod.role}</p>
-                      {mod.keyFiles?.length ? (
-                        <ul className="mt-3 space-y-1">
-                          {mod.keyFiles.map((file) => (
-                            <li
-                              key={file}
-                              className="truncate font-mono text-[11px] text-[#696969]"
-                              title={file}
-                            >
-                              {file}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </article>
-                  ))}
-                </div>
+                <SectionTitle icon={Boxes}>Modules</SectionTitle>
+                {architecture.modules?.length ? (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {architecture.modules.map((mod) => {
+                      const Icon = moduleIcon(mod.name);
+                      return (
+                        <article
+                          key={mod.name}
+                          className="group border-dust hover:border-ink/25 rounded-2xl border bg-white p-4 shadow-[0_1px_2px_rgba(20,20,19,0.03)] transition-colors"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="border-dust bg-ghost/50 text-ink flex size-8 shrink-0 items-center justify-center rounded-lg border">
+                                <Icon className="size-4" aria-hidden />
+                              </span>
+                              <h3 className="text-ink truncate text-sm font-semibold">
+                                {mod.name}
+                              </h3>
+                            </div>
+                            <ChevronRight
+                              className="text-slate mt-1 size-4 shrink-0 opacity-50 transition-opacity group-hover:opacity-100"
+                              aria-hidden
+                            />
+                          </div>
+                          <p className="text-slate mt-2.5 text-sm leading-relaxed">
+                            {mod.role}
+                          </p>
+                          {mod.keyFiles?.length ? (
+                            <ul className="border-dust/80 mt-3 space-y-1.5 border-t pt-3">
+                              {mod.keyFiles.map((file) => (
+                                <li
+                                  key={file}
+                                  className="flex items-start gap-2"
+                                  title={file}
+                                >
+                                  <FileCode2
+                                    className="text-slate mt-0.5 size-3.5 shrink-0"
+                                    aria-hidden
+                                  />
+                                  <span className="text-slate truncate font-mono text-[11px]">
+                                    {file}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <Card>
+                    <p className="text-slate text-sm">
+                      No modules were identified. Re-index the repo, then
+                      refresh analysis.
+                    </p>
+                  </Card>
+                )}
               </section>
 
-              {architecture.dependencies?.length ? (
-                <section className="space-y-3">
-                  <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                    Dependencies
-                  </h2>
-                  <ul className="divide-y divide-[#e6e2dc] overflow-hidden rounded-2xl border border-[#d1cdc7] bg-white">
-                    {architecture.dependencies.map((dep, index) => (
-                      <li
+              <section className="space-y-3">
+                <SectionTitle icon={Network}>Dependencies</SectionTitle>
+                <Card className="divide-dust divide-y p-0">
+                  {architecture.dependencies?.length ? (
+                    architecture.dependencies.map((dep, index) => (
+                      <div
                         key={`${dep.from}-${dep.to}-${index}`}
-                        className="px-4 py-3 text-sm"
+                        className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:gap-4"
                       >
-                        <p className="font-medium text-[#141413]">
-                          {dep.from}{" "}
-                          <span className="font-normal text-[#696969]">→</span>{" "}
-                          {dep.to}
-                        </p>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:w-[min(100%,18rem)] sm:shrink-0">
+                          <span className="border-dust bg-ghost/70 text-ink rounded-full border px-2.5 py-0.5 text-xs font-medium">
+                            {dep.from}
+                          </span>
+                          <ArrowRight
+                            className="text-slate size-3.5 shrink-0"
+                            aria-hidden
+                          />
+                          <span className="border-dust bg-ghost/70 text-ink rounded-full border px-2.5 py-0.5 text-xs font-medium">
+                            {dep.to}
+                          </span>
+                        </div>
                         {dep.note ? (
-                          <p className="mt-0.5 text-[#696969]">{dep.note}</p>
+                          <p className="text-slate min-w-0 flex-1 text-sm">
+                            {dep.note}
+                          </p>
                         ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-slate px-5 py-4 text-sm">
+                      No module coupling was identified yet. Refresh after a
+                      fuller index.
+                    </p>
+                  )}
+                </Card>
+              </section>
 
               <div className="grid gap-4 lg:grid-cols-2">
-                <section className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
-                  <div className="flex items-center gap-2">
-                    <Shield className="size-4 text-[#696969]" />
-                    <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                      Auth
-                    </h2>
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-[#696969]">
-                    {architecture.auth || "Not identified"}
-                  </p>
+                <section className="space-y-3">
+                  <SectionTitle icon={Shield}>Auth</SectionTitle>
+                  <Card>
+                    <p className="text-slate text-sm leading-relaxed">
+                      {architecture.auth ||
+                        "Authentication patterns were not clearly identified."}
+                    </p>
+                  </Card>
                 </section>
-                <section className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
-                  <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                    Data
-                  </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-[#696969]">
-                    {architecture.data || "Not identified"}
-                  </p>
+                <section className="space-y-3">
+                  <SectionTitle icon={Database}>Data</SectionTitle>
+                  <Card>
+                    <p className="text-slate text-sm leading-relaxed">
+                      {architecture.data ||
+                        "Data/storage details were not clearly identified."}
+                    </p>
+                  </Card>
                 </section>
               </div>
 
-              {architecture.apis?.length ? (
-                <section className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
-                  <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                    APIs
-                  </h2>
-                  <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-[#696969]">
-                    {architecture.apis.map((apiName) => (
-                      <li key={apiName}>{apiName}</li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
+              <section className="space-y-3">
+                <SectionTitle icon={Server}>APIs</SectionTitle>
+                <Card>
+                  {architecture.apis?.length ? (
+                    <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+                      {apiColumns.map((column, columnIndex) => (
+                        <ul key={columnIndex} className="space-y-2">
+                          {column.map((apiName) => (
+                            <li
+                              key={apiName}
+                              className="text-slate flex items-start gap-2 text-sm"
+                            >
+                              <span
+                                className="bg-ink/40 mt-2 size-1.5 shrink-0 rounded-full"
+                                aria-hidden
+                              />
+                              <span className="font-mono text-[13px] leading-relaxed">
+                                {apiName}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-slate text-sm">
+                      No API routes were identified from the indexed files.
+                    </p>
+                  )}
+                </Card>
+              </section>
 
-              {architecture.risks?.length ? (
-                <section className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="size-4 text-[#cf4500]" />
-                    <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                      Risk areas
-                    </h2>
-                  </div>
-                  <ul className="divide-y divide-[#e6e2dc] overflow-hidden rounded-2xl border border-[#d1cdc7] bg-white">
-                    {architecture.risks.map((risk, index) => {
+              <section className="space-y-3">
+                <SectionTitle icon={AlertTriangle}>Risk areas</SectionTitle>
+                <Card className="divide-dust divide-y p-0">
+                  {architecture.risks?.length ? (
+                    architecture.risks.map((risk, index) => {
                       const canOpenIssue =
                         risk.severity === "high" || risk.severity === "medium";
                       const linked = Boolean(risk.githubIssueUrl);
                       return (
-                        <li
+                        <div
                           key={`${risk.area}-${index}`}
-                          className="flex flex-wrap items-start justify-between gap-3 px-4 py-3"
+                          className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="text-sm font-medium text-[#141413]">
+                          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                            <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-44">
+                              <p className="text-ink text-sm font-semibold">
                                 {risk.area}
                               </p>
                               <SeverityBadge severity={risk.severity} />
                             </div>
-                            <p className="mt-0.5 text-sm text-[#696969]">
+                            <p className="text-slate min-w-0 flex-1 text-sm leading-relaxed">
                               {risk.why}
                             </p>
                           </div>
@@ -340,6 +457,7 @@ export default function ArchitecturePage() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                className="rounded-xl"
                                 asChild
                               >
                                 <a
@@ -347,8 +465,8 @@ export default function ArchitecturePage() {
                                   target="_blank"
                                   rel="noreferrer"
                                 >
-                                  <ExternalLink className="size-3.5" />
-                                  #{risk.githubIssueNumber}
+                                  <ExternalLink className="size-3.5" />#
+                                  {risk.githubIssueNumber}
                                 </a>
                               </Button>
                             ) : canOpenIssue ? (
@@ -356,9 +474,8 @@ export default function ArchitecturePage() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                disabled={
-                                  openRiskIssue.isPending || !projectId
-                                }
+                                className="rounded-xl"
+                                disabled={openRiskIssue.isPending || !projectId}
                                 onClick={() =>
                                   openRiskIssue.mutate({
                                     projectId: projectId!,
@@ -366,41 +483,44 @@ export default function ArchitecturePage() {
                                   })
                                 }
                               >
-                                <AlertTriangle className="size-3.5 text-[#cf4500]" />
+                                <AlertTriangle className="text-signal size-3.5" />
                                 Open issue
                               </Button>
                             ) : null}
                           </div>
-                        </li>
+                        </div>
                       );
-                    })}
-                  </ul>
-                </section>
-              ) : null}
+                    })
+                  ) : (
+                    <p className="text-slate px-5 py-4 text-sm">
+                      No risk hotspots were flagged in this analysis.
+                    </p>
+                  )}
+                </Card>
+              </section>
 
-              {(architecture.testing || architecture.infra) &&
-              entitlements.architecture === true ? (
+              {entitlements.architecture === true ||
+              architecture.testing ||
+              architecture.infra ? (
                 <div className="grid gap-4 lg:grid-cols-2">
-                  {architecture.testing ? (
-                    <section className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
-                      <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                        Testing
-                      </h2>
-                      <p className="mt-2 text-sm leading-relaxed text-[#696969]">
-                        {architecture.testing}
+                  <section className="space-y-3">
+                    <SectionTitle icon={TestTube2}>Testing</SectionTitle>
+                    <Card>
+                      <p className="text-slate text-sm leading-relaxed">
+                        {architecture.testing ||
+                          "Testing notes were not included for this plan depth."}
                       </p>
-                    </section>
-                  ) : null}
-                  {architecture.infra ? (
-                    <section className="rounded-2xl border border-[#d1cdc7] bg-white p-5">
-                      <h2 className="font-display text-lg tracking-[-0.02em] text-[#141413]">
-                        Infrastructure
-                      </h2>
-                      <p className="mt-2 text-sm leading-relaxed text-[#696969]">
-                        {architecture.infra}
+                    </Card>
+                  </section>
+                  <section className="space-y-3">
+                    <SectionTitle icon={Server}>Infrastructure</SectionTitle>
+                    <Card>
+                      <p className="text-slate text-sm leading-relaxed">
+                        {architecture.infra ||
+                          "Infrastructure notes were not included for this plan depth."}
                       </p>
-                    </section>
-                  ) : null}
+                    </Card>
+                  </section>
                 </div>
               ) : null}
             </div>

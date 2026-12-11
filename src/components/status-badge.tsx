@@ -1,8 +1,11 @@
+import { CheckCircle2 } from "lucide-react";
+
 import { cn } from "@/lib/utils";
 
 type StatusBadgeProps = {
   status: "PROCESSING" | "COMPLETED" | "FAILED" | string;
   className?: string;
+  withIcon?: boolean;
 };
 
 const statusStyles: Record<string, string> = {
@@ -19,10 +22,13 @@ const statusLabels: Record<string, string> = {
   FAILED: "Failed",
 };
 
-export function StatusBadge({ status, className }: StatusBadgeProps) {
+export function StatusBadge({
+  status,
+  className,
+  withIcon = false,
+}: StatusBadgeProps) {
   const style =
-    statusStyles[status] ??
-    "bg-muted text-muted-foreground ring-border";
+    statusStyles[status] ?? "bg-muted text-muted-foreground ring-border";
   const label = statusLabels[status] ?? status;
 
   return (
@@ -33,6 +39,9 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
         className,
       )}
     >
+      {withIcon && status === "COMPLETED" ? (
+        <CheckCircle2 className="mr-1.5 size-3.5 shrink-0" aria-hidden />
+      ) : null}
       {label}
       {status === "PROCESSING" ? "…" : ""}
     </span>

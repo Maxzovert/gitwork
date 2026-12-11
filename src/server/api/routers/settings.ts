@@ -74,7 +74,7 @@ export const settingsRouter = createTRPCRouter({
     if (user.auth0Sub?.startsWith("google-oauth2|")) authProviders.push("Google");
     else if (user.auth0Sub) authProviders.push("Auth0");
     if (user.githubUserId) authProviders.push("GitHub");
-    if (user.passwordHash && !user.auth0Sub && !user.githubUserId) {
+    if (user.passwordHash) {
       authProviders.push(user.accountType === "DEMO" ? "Demo" : "Email");
     } else if (user.accountType === "DEMO") {
       authProviders.push("Demo");
@@ -87,6 +87,8 @@ export const settingsRouter = createTRPCRouter({
       name,
       picture: user.imageUrl,
       githubUserId: user.githubUserId,
+      googleConnected: Boolean(user.auth0Sub?.startsWith("google-oauth2|")),
+      hasPassword: Boolean(user.passwordHash),
       accountType: user.accountType,
       authProviders,
       /** Name/email/avatar sync from the identity provider — not editable here. */

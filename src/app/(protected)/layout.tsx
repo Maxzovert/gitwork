@@ -6,6 +6,11 @@ import Appsidebar from "./app-sidebar";
 import { AppTopBar } from "@/components/app-top-bar";
 import { AppBootGate } from "@/components/app-boot-gate";
 import { getSessionUser } from "@/lib/auth0";
+import {
+  hasValidMfaOk,
+  setMfaPendingCookie,
+} from "@/lib/security-session";
+import { db } from "@/server/db";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +23,19 @@ const SidebarLayout = async ({ children }: Props) => {
   if (!user?.userId) {
     redirect("/sign-in");
   }
-  await ensureDbUser();
+  const userId = await ensureDbUser();
+
+  const security = await db.user.findUnique({
+    where: { id: userId },
+    select: { totpEnabled: true, sessionVersion: true },
+  });
+  if (security?.totpEnabled) {
+    const mfaOk = await hasValidMfaOk(userId, security.sessionVersion);
+    if (!mfaOk) {
+      await setMfaPendingCookie(userId);
+      redirect("/sign-in/2fa?returnTo=/dashboard");
+    }
+  }
 
   return (
     <SidebarProvider>

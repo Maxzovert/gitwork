@@ -391,7 +391,8 @@ export async function generateProjectOverview(
   input: ProjectOverviewInput,
 ): Promise<ProjectOverviewResult> {
   const fallback: ProjectOverviewResult = {
-    whatItIs: "This repository is a software project. Open the cited files to see how it is structured.",
+    whatItIs:
+      "This repository is a software project. Open the cited files to see how it is structured.",
     howToRun:
       "Look at the README or package/setup file for install and start commands. If those are missing, ask a teammate how they run it locally.",
     folders: input.folders.slice(0, 8).map((folder) => ({
@@ -399,10 +400,9 @@ export async function generateProjectOverview(
       blurb: `Files under ${folder.name}/ that make up part of the project.`,
       files: folder.files.map((file) => file.filename).slice(0, 3),
     })),
-    howToContribute:
-      input.hasContributing
-        ? "Follow the contributing guide in the repository. Keep changes small and explain them clearly."
-        : "Open a small issue or pull request. Keep the change focused, write a short description, and ask for review.",
+    howToContribute: input.hasContributing
+      ? "Follow the contributing guide in the repository. Keep changes small and explain them clearly."
+      : "Open a small issue or pull request. Keep the change focused, write a short description, and ask for review.",
     startHere: input.folders
       .flatMap((folder) => folder.files)
       .slice(0, 5)
@@ -464,7 +464,9 @@ ${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
       ]),
     );
 
-    const parsed = parseJsonObject<ProjectOverviewResult>(response.response.text());
+    const parsed = parseJsonObject<ProjectOverviewResult>(
+      response.response.text(),
+    );
     if (!parsed?.whatItIs) return fallback;
 
     const allowedSet = new Set(input.allowedFiles);
@@ -472,7 +474,9 @@ ${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
       ? parsed.folders.slice(0, 10).map((folder) => ({
           name: String(folder.name || "src"),
           blurb: String(folder.blurb || ""),
-          files: (folder.files ?? []).filter((file) => allowedSet.has(file)).slice(0, 4),
+          files: (folder.files ?? [])
+            .filter((file) => allowedSet.has(file))
+            .slice(0, 4),
         }))
       : fallback.folders;
 
@@ -487,7 +491,9 @@ ${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
       : fallback.startHere;
 
     const source =
-      parsed.source === "docs" || parsed.source === "analysis" || parsed.source === "mixed"
+      parsed.source === "docs" ||
+      parsed.source === "analysis" ||
+      parsed.source === "mixed"
         ? parsed.source
         : fallback.source;
 
@@ -495,7 +501,9 @@ ${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
       whatItIs: String(parsed.whatItIs),
       howToRun: String(parsed.howToRun || fallback.howToRun),
       folders: folders.filter((folder) => folder.files.length || folder.blurb),
-      howToContribute: String(parsed.howToContribute || fallback.howToContribute),
+      howToContribute: String(
+        parsed.howToContribute || fallback.howToContribute,
+      ),
       startHere: startHere.length ? startHere : fallback.startHere,
       source,
     };
@@ -545,27 +553,152 @@ export type ArchitectureAnalysisResult = {
   infra: string;
 };
 
+function inferStackHints(input: ArchitectureAnalysisInput): string[] {
+  const blob = [
+    input.repo,
+    ...input.folders.flatMap((folder) =>
+      folder.files.map((file) => `${file.filename} ${file.summary}`),
+    ),
+  ]
+    .join("\n")
+    .toLowerCase();
+
+  const hints: Array<[string, RegExp]> = [
+    ["Next.js", /\bnext(\.js)?\b|app\/layout|app\/page/],
+    ["React", /\breact\b|\.tsx\b/],
+    ["Auth0", /\bauth0\b/],
+    ["tRPC", /\btrpc\b/],
+    ["Stripe", /\bstripe\b/],
+    ["Postgres", /\bpostgres|prisma|drizzle\b/],
+    ["Prisma", /\bprisma\b/],
+    ["Tailwind", /\btailwind\b/],
+    ["TypeScript", /\.tsx?\b|typescript/],
+    ["Node.js", /\bnode\.?js\b|express|fastify/],
+    ["GraphQL", /\bgraphql\b/],
+    ["Redis", /\bredis\b/],
+  ];
+
+  return hints
+    .filter(([, pattern]) => pattern.test(blob))
+    .map(([label]) => label)
+    .slice(0, 8);
+}
+
+function inferApiHints(input: ArchitectureAnalysisInput): string[] {
+  const paths = new Set<string>();
+  for (const folder of input.folders) {
+    for (const file of folder.files) {
+      const name = file.filename.replace(/\\/g, "/");
+      const route = name.match(
+        /(?:^|\/)(?:src\/)?app\/api\/(.+?)\/route\.(?:ts|js|tsx|jsx)$/,
+      );
+      if (route?.[1]) {
+        paths.add(`/api/${route[1].replace(/\/\([^)]+\)/g, "")}`);
+        continue;
+      }
+      if (/trpc|router/i.test(name) || /trpc/i.test(file.summary)) {
+        paths.add("/api/trpc/*");
+      }
+      if (/webhook/i.test(name) || /webhook/i.test(file.summary)) {
+        if (/github/i.test(name) || /github/i.test(file.summary)) {
+          paths.add("/api/webhooks/github");
+        } else if (/stripe/i.test(name) || /stripe/i.test(file.summary)) {
+          paths.add("/api/webhooks/stripe");
+        } else {
+          paths.add("/api/webhooks/*");
+        }
+      }
+    }
+  }
+  return [...paths].slice(0, 8);
+}
+
+function inferDependencyHints(
+  modules: Array<{ name: string }>,
+): ArchitectureAnalysisResult["dependencies"] {
+  const find = (...needles: string[]) =>
+    modules.find((mod) =>
+      needles.some((needle) => mod.name.toLowerCase().includes(needle)),
+    )?.name;
+
+  const deps: ArchitectureAnalysisResult["dependencies"] = [];
+  const auth = find("auth", "security");
+  const data = find("data", "db", "prisma", "server");
+  const dash = find("dash", "app", "ui", "page");
+  const billing = find("billing", "stripe", "payment", "credit");
+  const api = find("api", "trpc", "router");
+
+  if (dash && auth) {
+    deps.push({
+      from: dash,
+      to: auth,
+      note: "UI routes rely on authenticated session/membership checks.",
+    });
+  }
+  if (api && auth) {
+    deps.push({
+      from: api,
+      to: auth,
+      note: "API handlers guard requests with identity and project membership.",
+    });
+  }
+  if (api && data) {
+    deps.push({
+      from: api,
+      to: data,
+      note: "API layer reads and writes through the persistence module.",
+    });
+  }
+  if (billing && data) {
+    deps.push({
+      from: billing,
+      to: data,
+      note: "Billing updates credits and plan state in storage.",
+    });
+  }
+  if (deps.length === 0 && modules.length >= 2) {
+    deps.push({
+      from: modules[0]!.name,
+      to: modules[1]!.name,
+      note: "Primary feature module depends on shared project infrastructure.",
+    });
+  }
+
+  return deps;
+}
+
 export async function generateArchitectureAnalysis(
   input: ArchitectureAnalysisInput,
 ): Promise<ArchitectureAnalysisResult> {
   const moduleCap = input.depth === "full" ? 12 : 6;
   const depCap = input.depth === "full" ? 14 : 6;
   const riskCap = input.depth === "full" ? 8 : 4;
+  const apiCap = input.depth === "full" ? 12 : 6;
+  const stackHints = inferStackHints(input);
+  const apiHints = inferApiHints(input);
+
+  const fallbackModules = input.folders.slice(0, moduleCap).map((folder) => ({
+    name: folder.name,
+    role: `Owns code under ${folder.name}/ and related feature surfaces.`,
+    keyFiles: folder.files.map((f) => f.filename).slice(0, 3),
+  }));
 
   const fallback: ArchitectureAnalysisResult = {
     summary:
-      "This repository appears to be a software project. Open the indexed modules below to explore structure.",
-    stack: [],
-    modules: input.folders.slice(0, moduleCap).map((folder) => ({
-      name: folder.name,
-      role: `Code under ${folder.name}/`,
-      keyFiles: folder.files.map((f) => f.filename).slice(0, 3),
-    })),
-    dependencies: [],
+      "This repository is organized into feature modules backed by shared auth, data, and API layers. Use the sections below for stack, coupling, and risk hotspots.",
+    stack: stackHints,
+    modules: fallbackModules,
+    dependencies: inferDependencyHints(fallbackModules).slice(0, depCap),
     auth: "Authentication patterns were not clearly identified from indexed files.",
-    apis: [],
+    apis: apiHints,
     data: "Data/storage layer was not clearly identified from indexed files.",
-    risks: [],
+    risks: [
+      {
+        area: "index freshness",
+        severity: "medium",
+        why: "Architecture notes can drift after large refactors until analysis is refreshed.",
+      },
+    ],
     testing:
       input.depth === "full"
         ? "Test coverage could not be inferred confidently from the index."
@@ -589,30 +722,44 @@ export async function generateArchitectureAnalysis(
   try {
     const response = await withRetry(() =>
       trackedModel("architecture").generateContent([
-        `You are a senior engineer mapping a codebase architecture for other developers.
-Return valid JSON with this exact shape:
+        `You are a senior engineer producing a complete architecture briefing for developers.
+Return valid JSON with this exact shape (all keys required):
 {
-  "summary": "2-4 sentence architecture summary",
-  "stack": ["React", "Postgres"],
-  "modules": [{ "name": "auth", "role": "what this module does", "keyFiles": ["path/from/allowed"] }],
-  "dependencies": [{ "from": "moduleA", "to": "moduleB", "note": "why they couple" }],
-  "auth": "how auth works, or unknown",
-  "apis": ["route or API surface"],
-  "data": "database/storage notes",
-  "risks": [{ "area": "billing", "severity": "low"|"medium"|"high", "why": "short reason" }],
-  "testing": "test strategy notes",
-  "infra": "deploy/hosting notes"
+  "summary": "2-4 sentence architecture summary covering app purpose, main layers, and runtime shape",
+  "stack": ["Next.js", "Auth0", "tRPC", "Stripe", "Postgres"],
+  "modules": [{ "name": "auth", "role": "what this module owns", "keyFiles": ["path/from/allowed"] }],
+  "dependencies": [{ "from": "dashboard", "to": "auth", "note": "why they couple" }],
+  "auth": "identity provider, session model, and how routes/APIs are protected",
+  "apis": ["/api/trpc/*", "/api/webhooks/github"],
+  "data": "database/ORM, key entities, and where persistence lives",
+  "risks": [{ "area": "billing", "severity": "high"|"medium"|"low", "why": "concrete risk" }],
+  "testing": "test strategy / gaps",
+  "infra": "deploy/hosting/runtime notes"
 }
 
-Rules:
+Cover EVERY aspect like a product architecture panel:
+1) Summary + stack badges
+2) Modules (name, role, key files)
+3) Dependencies (from → to + note)
+4) Auth
+5) Data
+6) APIs
+7) Risk areas
+8) Testing + infra
+
+Hard rules:
+- Never leave stack, modules, dependencies, auth, apis, data, or risks empty when evidence exists in the sketch.
+- Infer stack/APIs from filenames and summaries when possible (e.g. Auth0, tRPC, Stripe, Prisma/Postgres, /api/*/route.ts).
 - keyFiles MUST be copied exactly from the allowed file list. Never invent paths.
-- Prefer real top-level / feature module names from the folder sketch.
-- Keep text short and practical.
+- Module names should be real feature/top-level areas from the folder sketch (auth, dashboard, billing, etc.).
+- Dependencies must use module names that appear in modules.
+- Risks should be actionable (billing, auth, webhooks, secrets, coupling) with severity high/medium/low.
+- Keep prose short, concrete, and developer-facing.
 - Depth mode: ${input.depth}
 ${
   input.depth === "limited"
-    ? `- Limited mode: max ${moduleCap} modules, max ${depCap} dependencies, max ${riskCap} risks. Keep testing/infra empty strings if unsure.`
-    : `- Full mode: up to ${moduleCap} modules, ${depCap} dependencies, ${riskCap} risks. Fill testing and infra when possible.`
+    ? `- Limited mode: include at least 4 modules, 3 dependencies, 4 APIs (if present), and 3 risks when evidence allows. Caps: ${moduleCap} modules, ${depCap} deps, ${riskCap} risks, ${apiCap} APIs. testing/infra may be short.`
+    : `- Full mode: aim for rich coverage up to ${moduleCap} modules, ${depCap} deps, ${riskCap} risks, ${apiCap} APIs. Always fill testing and infra with best-effort notes.`
 }
 
 Repository: ${input.repo}
@@ -634,56 +781,83 @@ ${input.recentCommits.map((line) => `- ${line}`).join("\n") || "(none)"}
     if (!parsed?.summary) return fallback;
 
     const allowedSet = new Set(input.allowedFiles);
-    const modules = Array.isArray(parsed.modules)
-      ? parsed.modules.slice(0, moduleCap).map((mod) => ({
-          name: String(mod.name || "module"),
-          role: String(mod.role || ""),
-          keyFiles: (mod.keyFiles ?? [])
-            .filter((file) => allowedSet.has(file))
-            .slice(0, 4),
-        }))
-      : fallback.modules;
+    const modules = (
+      Array.isArray(parsed.modules) ? parsed.modules : fallback.modules
+    )
+      .slice(0, moduleCap)
+      .map((mod) => ({
+        name: String(mod.name || "module"),
+        role: String(mod.role || "").trim() || "Feature module in this repo.",
+        keyFiles: (mod.keyFiles ?? [])
+          .filter((file) => allowedSet.has(file))
+          .slice(0, 4),
+      }))
+      .filter((mod) => mod.name);
 
-    const dependencies = Array.isArray(parsed.dependencies)
-      ? parsed.dependencies.slice(0, depCap).map((dep) => ({
-          from: String(dep.from || ""),
-          to: String(dep.to || ""),
-          note: String(dep.note || ""),
-        }))
-      : [];
+    const resolvedModules = modules.length > 0 ? modules : fallback.modules;
 
-    const risks = Array.isArray(parsed.risks)
-      ? parsed.risks.slice(0, riskCap).map((risk) => ({
-          area: String(risk.area || "area"),
-          severity:
-            risk.severity === "high" || risk.severity === "medium"
-              ? risk.severity
-              : ("low" as const),
-          why: String(risk.why || ""),
-        }))
+    let dependencies = (
+      Array.isArray(parsed.dependencies) ? parsed.dependencies : []
+    )
+      .slice(0, depCap)
+      .map((dep) => ({
+        from: String(dep.from || "").trim(),
+        to: String(dep.to || "").trim(),
+        note:
+          String(dep.note || "").trim() ||
+          "Coupling inferred from shared feature boundaries.",
+      }))
+      .filter((dep) => dep.from && dep.to);
+
+    if (dependencies.length === 0) {
+      dependencies = inferDependencyHints(resolvedModules).slice(0, depCap);
+    }
+
+    let risks = (Array.isArray(parsed.risks) ? parsed.risks : [])
+      .slice(0, riskCap)
+      .map((risk) => ({
+        area: String(risk.area || "area").trim() || "area",
+        severity:
+          risk.severity === "high" || risk.severity === "medium"
+            ? risk.severity
+            : ("low" as const),
+        why:
+          String(risk.why || "").trim() ||
+          "Needs closer review for correctness and operability.",
+      }))
+      .filter((risk) => risk.area);
+
+    if (risks.length === 0) {
+      risks = fallback.risks.slice(0, riskCap);
+    }
+
+    const stack = Array.isArray(parsed.stack)
+      ? parsed.stack.map((s) => String(s).trim()).filter(Boolean)
       : [];
+    const mergedStack = [...new Set([...stack, ...stackHints])].slice(0, 12);
+
+    const apis = Array.isArray(parsed.apis)
+      ? parsed.apis.map((a) => String(a).trim()).filter(Boolean)
+      : [];
+    const mergedApis = [...new Set([...apis, ...apiHints])].slice(0, apiCap);
 
     return {
-      summary: String(parsed.summary),
-      stack: Array.isArray(parsed.stack)
-        ? parsed.stack.map((s) => String(s)).slice(0, 12)
-        : [],
-      modules: modules.filter((m) => m.name),
-      dependencies: dependencies.filter((d) => d.from && d.to),
-      auth: String(parsed.auth || fallback.auth),
-      apis: Array.isArray(parsed.apis)
-        ? parsed.apis.map((a) => String(a)).slice(0, input.depth === "full" ? 12 : 6)
-        : [],
-      data: String(parsed.data || fallback.data),
+      summary: String(parsed.summary).trim() || fallback.summary,
+      stack: mergedStack.length ? mergedStack : fallback.stack,
+      modules: resolvedModules,
+      dependencies,
+      auth: String(parsed.auth || "").trim() || fallback.auth,
+      apis: mergedApis.length ? mergedApis : fallback.apis,
+      data: String(parsed.data || "").trim() || fallback.data,
       risks,
       testing:
         input.depth === "full"
-          ? String(parsed.testing || fallback.testing)
-          : String(parsed.testing || ""),
+          ? String(parsed.testing || "").trim() || fallback.testing
+          : String(parsed.testing || "").trim(),
       infra:
         input.depth === "full"
-          ? String(parsed.infra || fallback.infra)
-          : String(parsed.infra || ""),
+          ? String(parsed.infra || "").trim() || fallback.infra
+          : String(parsed.infra || "").trim(),
     };
   } catch (error) {
     console.error("Failed to generate architecture analysis:", error);
@@ -734,9 +908,7 @@ export async function generateEmbeddings(summary: string) {
 async function embedTracked(summary: string) {
   try {
     const result = await embeddingModel.embedContent(summary);
-    const usage = (
-      result as { usageMetadata?: UsageLike }
-    ).usageMetadata;
+    const usage = (result as { usageMetadata?: UsageLike }).usageMetadata;
     let promptTokens = usage?.promptTokenCount ?? usage?.totalTokenCount ?? 0;
     let estimated = false;
     if (!promptTokens) {
@@ -786,7 +958,12 @@ Release notes:
 ${input.notes.slice(0, 3_000)}
 
 Merged / referenced PRs:
-${input.pulls.slice(0, 15).map((pr) => `- #${pr.number} ${pr.title}`).join("\n") || "(none detected)"}
+${
+  input.pulls
+    .slice(0, 15)
+    .map((pr) => `- #${pr.number} ${pr.title}`)
+    .join("\n") || "(none detected)"
+}
 `,
       ]),
     );

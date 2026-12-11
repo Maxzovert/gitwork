@@ -12,50 +12,17 @@ import { getRedis, REDIS_KEYS } from "@/lib/redis";
 import { bumpSessionVersion } from "@/lib/user-access";
 import { db } from "@/server/db";
 
-const DB_CONNECTION =
-  process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication";
-
 const RESET_TTL_SECONDS = 60 * 60; // 1 hour
 
-function auth0Domain() {
-  return process.env.AUTH0_DOMAIN?.replace(/^https?:\/\//, "").replace(
-    /\/$/,
-    "",
-  );
-}
-
-function clientId() {
-  return process.env.AUTH0_CLIENT_ID?.trim();
-}
-
-/** Auth0 Database users — Auth0 sends the reset email. */
-export async function requestAuth0PasswordReset(email: string) {
-  const domain = auth0Domain();
-  const id = clientId();
-  if (!domain || !id) {
-    throw new Error("Auth0 is not configured");
-  }
-
-  const res = await fetch(`https://${domain}/dbconnections/change_password`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: id,
-      email,
-      connection: DB_CONNECTION,
-    }),
-  });
-
-  // Auth0 returns 200 with a message even when the user may not exist.
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as {
-      description?: string;
-      message?: string;
-    } | null;
-    throw new Error(
-      body?.description || body?.message || "Could not start password reset",
-    );
-  }
+/** Local password, or an old Auth0 database login. Google and GitHub stay separate. */
+function canResetWithPassword(user: {
+  passwordHash: string | null;
+  auth0Sub: string | null;
+  githubUserId: string | null;
+}) {
+  if (user.passwordHash) return true;
+  if (user.githubUserId) return false;
+  return Boolean(user.auth0Sub?.startsWith("auth0|"));
 }
 
 type DemoResetPayload = {
@@ -69,14 +36,17 @@ type DemoResetPayload = {
  */
 export async function requestDemoPasswordReset(email: string) {
   const user = await db.user.findFirst({
-    where: {
-      emailAdress: { equals: email, mode: "insensitive" },
-      passwordHash: { not: null },
+    where: { emailAdress: { equals: email, mode: "insensitive" } },
+    select: {
+      id: true,
+      emailAdress: true,
+      passwordHash: true,
+      auth0Sub: true,
+      githubUserId: true,
     },
-    select: { id: true, emailAdress: true },
   });
 
-  if (!user) {
+  if (!user || !canResetWithPassword(user)) {
     return { sent: false as const };
   }
 
@@ -155,9 +125,17 @@ export async function completeDemoPasswordReset(params: {
   }
 
   const passwordHash = await hashPassword(params.password);
+  const existing = await db.user.findUnique({
+    where: { id: payload.userId },
+    select: { auth0Sub: true },
+  });
   await db.user.update({
     where: { id: payload.userId },
-    data: { passwordHash },
+    data: {
+      passwordHash,
+      // Move old Auth0 database logins onto the local password. Leave Google attached.
+      ...(existing?.auth0Sub?.startsWith("auth0|") ? { auth0Sub: null } : {}),
+    },
   });
   await bumpSessionVersion(payload.userId);
 
@@ -168,8 +146,8 @@ export async function completeDemoPasswordReset(params: {
 }
 
 /**
- * Email/password accounts reset through Redis + Resend. Other emails still
- * go through Auth0. Caller should return a generic success message.
+ * Sends a Gitwork reset link. Never hands the browser to Auth0.
+ * Unknown emails and Google/GitHub-only accounts get the same generic success.
  */
 export async function requestPasswordReset(emailRaw: string) {
   const email = emailRaw.trim().toLowerCase();
@@ -177,26 +155,6 @@ export async function requestPasswordReset(emailRaw: string) {
     return { ok: true as const };
   }
 
-  const demo = await db.user.findFirst({
-    where: {
-      emailAdress: { equals: email, mode: "insensitive" },
-      passwordHash: { not: null },
-    },
-    select: { id: true },
-  });
-
-  if (demo) {
-    await requestDemoPasswordReset(email);
-    return { ok: true as const, kind: "demo" as const };
-  }
-
-  // Auth0 DB users (and unknown emails): trigger Auth0 email when configured.
-  try {
-    await requestAuth0PasswordReset(email);
-  } catch (error) {
-    // Do not reveal whether the email exists.
-    console.error("[password-reset] Auth0 request failed:", error);
-  }
-
-  return { ok: true as const, kind: "auth0" as const };
+  await requestDemoPasswordReset(email);
+  return { ok: true as const, kind: "local" as const };
 }

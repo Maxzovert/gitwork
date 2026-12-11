@@ -3,6 +3,10 @@
 import { getSessionUser } from "@/lib/auth0";
 import { ensureDbUser } from "@/lib/ensure-user";
 import { ensureGithubConnectionToken } from "@/lib/github-auth";
+import {
+  hasValidMfaOk,
+  setMfaPendingCookie,
+} from "@/lib/security-session";
 import { db } from "@/server/db";
 
 export type SyncUserResult = {
@@ -10,7 +14,9 @@ export type SyncUserResult = {
   error?: string;
 };
 
-export async function completeUserSync(): Promise<SyncUserResult> {
+export async function completeUserSync(options?: {
+  googleLinked?: boolean;
+}): Promise<SyncUserResult> {
   try {
     const sessionUser = await getSessionUser();
     if (!sessionUser?.userId) {
@@ -21,6 +27,24 @@ export async function completeUserSync(): Promise<SyncUserResult> {
 
     if (sessionUser.signedInWithGithub) {
       await ensureGithubConnectionToken(userId);
+    }
+
+    if (options?.googleLinked) {
+      return {
+        redirect: "/settings?tab=security&google=linked",
+      };
+    }
+
+    const security = await db.user.findUnique({
+      where: { id: userId },
+      select: { totpEnabled: true, sessionVersion: true },
+    });
+    if (security?.totpEnabled) {
+      const ok = await hasValidMfaOk(userId, security.sessionVersion);
+      if (!ok) {
+        await setMfaPendingCookie(userId);
+        return { redirect: "/sign-in/2fa?returnTo=/projects" };
+      }
     }
 
     const projectCount = await db.userToProject.count({

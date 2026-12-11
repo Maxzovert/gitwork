@@ -183,6 +183,7 @@ export async function signInWithEmail(
       auth0Sub: true,
       githubUserId: true,
       sessionVersion: true,
+      totpEnabled: true,
     },
   });
 
@@ -211,6 +212,14 @@ export async function signInWithEmail(
           ? error.message
           : "This account has been restricted.",
     };
+  }
+
+  if (account.totpEnabled) {
+    const { setMfaPendingCookie } = await import("@/lib/security-session");
+    await setMfaPendingCookie(account.id);
+    const params = new URLSearchParams();
+    if (returnTo) params.set("returnTo", returnTo);
+    redirect(`/sign-in/2fa${params.toString() ? `?${params}` : ""}`);
   }
 
   const name =

@@ -105,8 +105,15 @@ model User {
     bannedAt    DateTime?
     /// When TEMP_BANNED, access is restored automatically after this timestamp.
     banExpiresAt DateTime?
-    /// bcrypt hash for DEMO (and admin-seeded password) accounts.
+    /// bcrypt hash for email/password (and admin-seeded) accounts.
     passwordHash String?
+
+    /// AES-GCM encrypted TOTP secret (JSON EncryptedSecret). Null until setup begins.
+    totpSecretEnc String?
+    totpEnabled   Boolean   @default(false)
+    totpEnabledAt DateTime?
+    /// JSON array of bcrypt hashes for one-time backup codes.
+    totpBackupCodes Json?
 
     /// ISO 3166-1 alpha-2. Drives billing currency (null → detect / USD default).
     preferredCountry String? @db.VarChar(2)

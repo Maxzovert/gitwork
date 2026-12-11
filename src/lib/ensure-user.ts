@@ -3,11 +3,26 @@ import * as Sentry from "@sentry/nextjs";
 
 import { getSessionUser, type SessionUser } from "@/lib/auth0";
 import { isPasswordOnlyAccount } from "@/lib/password";
+import {
+  clearGoogleLinkCookie,
+  peekGoogleLinkCookie,
+} from "@/lib/security-session";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { db } from "@/server/db";
 
 const PASSWORD_ACCOUNT_ERROR =
   "This email uses a password. Sign in with email and password instead of Google or GitHub.";
+
+async function allowPasswordGoogleLink(
+  userId: string,
+  email: string | null | undefined,
+) {
+  const link = await peekGoogleLinkCookie();
+  if (!link) return false;
+  if (link.userId !== userId) return false;
+  if (!email || link.email !== email.trim().toLowerCase()) return false;
+  return true;
+}
 
 function splitName(user: SessionUser) {
   const given = user.given_name?.trim() || null;
@@ -54,7 +69,22 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
       },
     });
 
+    const sessionEmail = sessionUser.email?.trim().toLowerCase() ?? null;
+
     if (existing && isPasswordOnlyAccount(existing) && auth0Sub) {
+      const linking = await allowPasswordGoogleLink(existing.id, sessionEmail);
+      if (!linking) {
+        throw new Error(PASSWORD_ACCOUNT_ERROR);
+      }
+      await assertUserNotBanned(existing.id);
+      if (sessionEmail && existing.id) {
+        await db.user.update({
+          where: { id: existing.id },
+          data: { auth0Sub },
+        });
+        await clearGoogleLinkCookie();
+        return existing.id;
+      }
       throw new Error(PASSWORD_ACCOUNT_ERROR);
     }
 
@@ -116,7 +146,20 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
     });
 
     if (byEmail && isPasswordOnlyAccount(byEmail)) {
-      throw new Error(PASSWORD_ACCOUNT_ERROR);
+      const linking = await allowPasswordGoogleLink(byEmail.id, email);
+      if (!linking) {
+        throw new Error(PASSWORD_ACCOUNT_ERROR);
+      }
+      await assertUserNotBanned(byEmail.id);
+      await db.user.update({
+        where: { id: byEmail.id },
+        data: {
+          ...profile,
+          ...(auth0Sub ? { auth0Sub } : {}),
+        },
+      });
+      await clearGoogleLinkCookie();
+      return byEmail.id;
     }
 
     if (byEmail) {

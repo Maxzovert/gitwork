@@ -96,7 +96,7 @@ export function transactionalEmailHtml(params: {
     params.ctaLabel && params.ctaUrl
       ? `<p style="margin:24px 0 0">
           <a href="${escapeHtml(params.ctaUrl)}"
-             style="display:inline-block;background:#111;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px">
+             style="display:inline-block;background:#141413;color:#f3f0ee;text-decoration:none;padding:12px 18px;border-radius:12px;font-size:14px;font-weight:500">
             ${escapeHtml(params.ctaLabel)}
           </a>
         </p>`
@@ -104,16 +104,16 @@ export function transactionalEmailHtml(params: {
 
   return `<!doctype html>
 <html>
-  <body style="margin:0;padding:24px;background:#f6f6f6;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111">
+  <body style="margin:0;padding:24px;background:#f3f0ee;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#141413">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" style="max-width:560px;background:#fff;border-radius:12px;padding:28px;border:1px solid #ececec">
+          <table role="presentation" width="100%" style="max-width:560px;background:#fcfbfa;border-radius:16px;padding:28px;border:1px solid #d1cdc7">
             <tr>
               <td>
-                <p style="margin:0 0 4px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#888">Gitwork</p>
-                <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3">${escapeHtml(params.title)}</h1>
-                <div style="font-size:14px;line-height:1.6;color:#333">${params.body}</div>
+                <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#cf4500">Gitwork</p>
+                <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:500;color:#141413">${escapeHtml(params.title)}</h1>
+                <div style="font-size:14px;line-height:1.6;color:#141413">${params.body}</div>
                 ${cta}
               </td>
             </tr>

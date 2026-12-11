@@ -8,6 +8,7 @@ import CommitLog from "./commit-log";
 import AskQuestionCard from "./ask-question";
 import IndexingPanel from "./indexing-panel";
 import MeetingCard from "./meeting-card";
+import { formatDateAndTime } from "@/lib/format-datetime";
 import { api } from "@/trpc/react";
 
 const Dashboard = () => {
@@ -21,6 +22,9 @@ const Dashboard = () => {
     { enabled: Boolean(projectId) },
   );
   const recentQuestions = questions?.slice(0, 4) ?? [];
+  const indexed = formatDateAndTime(
+    indexingStatus.data?.project?.lastIndexedAt,
+  );
 
   return (
     <div className="space-y-6">
@@ -41,15 +45,22 @@ const Dashboard = () => {
             <p className="truncate text-sm font-medium text-[#141413] group-hover:underline">
               {project.githubUrl.replace(/^https?:\/\//, "")}
             </p>
-            <p className="mt-1 text-xs text-[#696969]">
-              Branch: {indexingStatus.data?.project?.activeBranch ?? "Unknown"}
-              {indexingStatus.data?.project?.lastIndexedAt
-                ? ` · Indexed ${new Date(
-                    indexingStatus.data.project.lastIndexedAt,
-                  ).toLocaleString()}`
-                : ""}
-              {" · "}
-              Pushes to this branch refresh the index
+            <p className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-[#696969]">
+              <span>
+                Branch{" "}
+                {indexingStatus.data?.project?.activeBranch ?? "Unknown"}
+              </span>
+              {indexed ? (
+                <time
+                  dateTime={indexed.iso}
+                  className="font-medium tabular-nums text-[#141413]"
+                >
+                  {indexed.dateLabel}
+                  <span className="mx-1.5 font-normal text-[#696969]">·</span>
+                  {indexed.timeLabel}
+                </time>
+              ) : null}
+              <span>Pushes to this branch refresh the index</span>
             </p>
           </div>
           <ExternalLink className="size-4 shrink-0 text-[#696969]" />

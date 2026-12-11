@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -20,6 +26,7 @@ type ThemeSelectProps = {
   className?: string;
   id?: string;
   "aria-label"?: string;
+  icon?: React.ReactNode;
 };
 
 export function ThemeSelect({
@@ -31,6 +38,7 @@ export function ThemeSelect({
   className,
   id,
   "aria-label": ariaLabel,
+  icon,
 }: ThemeSelectProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -105,10 +113,10 @@ export function ThemeSelect({
       role="listbox"
       aria-label={ariaLabel}
       style={menuStyle}
-      className="overflow-auto rounded-xl border border-dust bg-lifted p-1 shadow-[0_16px_40px_-12px_rgba(20,20,19,0.35)]"
+      className="border-dust bg-lifted overflow-auto rounded-xl border p-1 shadow-[0_16px_40px_-12px_rgba(20,20,19,0.35)]"
     >
       {options.length === 0 ? (
-        <li className="px-3 py-2 text-sm text-slate">{placeholder}</li>
+        <li className="text-slate px-3 py-2 text-sm">{placeholder}</li>
       ) : (
         options.map((option) => {
           const isActive = option.value === value;
@@ -159,18 +167,23 @@ export function ThemeSelect({
           if (!disabled) setOpen((v) => !v);
         }}
         className={cn(
-          "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-dust bg-lifted px-3 text-left text-sm text-ink transition-colors",
-          "outline-none hover:border-ink/25 focus-visible:border-ink/30 focus-visible:ring-2 focus-visible:ring-ink/10",
+          "border-dust bg-lifted text-ink flex h-9 w-full items-center justify-between gap-2 rounded-lg border px-3 text-left text-sm transition-colors",
+          "hover:border-ink/25 focus-visible:border-ink/30 focus-visible:ring-ink/10 outline-none focus-visible:ring-2",
           "disabled:cursor-not-allowed disabled:opacity-60",
-          open && "border-ink/30 ring-2 ring-ink/10",
+          open && "border-ink/30 ring-ink/10 ring-2",
         )}
       >
-        <span className={cn("truncate", !selected && "text-slate")}>
-          {selected?.label ?? placeholder}
+        <span className="flex min-w-0 items-center gap-2">
+          {icon ? (
+            <span className="text-ink/80 shrink-0 [&_svg]:size-4">{icon}</span>
+          ) : null}
+          <span className={cn("truncate", !selected && "text-slate")}>
+            {selected?.label ?? placeholder}
+          </span>
         </span>
         <ChevronDown
           className={cn(
-            "size-4 shrink-0 text-slate transition-transform",
+            "text-slate size-4 shrink-0 transition-transform",
             open && "rotate-180",
           )}
         />
