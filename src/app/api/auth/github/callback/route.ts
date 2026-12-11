@@ -12,6 +12,7 @@ import {
   fetchGithubProfile,
 } from "@/lib/github-oauth";
 import { upsertEncryptedGithubToken } from "@/lib/github-oauth-token";
+import { isPasswordOnlyAccount } from "@/lib/password";
 import { consumeOauthState } from "@/lib/oauth-state-store";
 import { db } from "@/server/db";
 
@@ -147,8 +148,20 @@ export async function GET(request: NextRequest) {
         ? null
         : await db.user.findUnique({
             where: { emailAdress: profile.email },
-            select: { id: true },
+            select: {
+              id: true,
+              passwordHash: true,
+              auth0Sub: true,
+              githubUserId: true,
+            },
           });
+
+      if (byEmail && isPasswordOnlyAccount(byEmail)) {
+        return redirectError(
+          "/sign-in",
+          "This email uses a password. Sign in with email instead of GitHub.",
+        );
+      }
 
       if (byGithub) {
         resolvedUserId = byGithub.id;
@@ -213,6 +226,7 @@ export async function GET(request: NextRequest) {
         name: profile.name ?? profile.login,
         picture: profile.avatarUrl,
         signedInWithGithub: true,
+        authMethod: "github",
         sessionVersion: sessionUser?.sessionVersion ?? 0,
       });
     }

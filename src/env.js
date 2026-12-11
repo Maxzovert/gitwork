@@ -20,6 +20,8 @@ export const env = createEnv({
     TOKEN_ENCRYPTION_KEY: z.string().min(32).optional(),
     /** HS256 secret for gitwork_session JWTs (prefer dedicated; ≥32 chars). */
     APP_SESSION_SECRET: z.string().min(32).optional(),
+    /** Server pepper for email/password hashes. bcrypt adds the per-user salt. */
+    PASSWORD_PEPPER: z.string().min(32).optional(),
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
     /** Upstash Redis REST (rate limits, locks, oauth state, session cache). */
@@ -53,6 +55,7 @@ export const env = createEnv({
     GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,
     TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
     APP_SESSION_SECRET: process.env.APP_SESSION_SECRET,
+    PASSWORD_PEPPER: process.env.PASSWORD_PEPPER,
     STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
     STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,

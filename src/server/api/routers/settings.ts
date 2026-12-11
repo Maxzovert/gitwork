@@ -59,6 +59,7 @@ export const settingsRouter = createTRPCRouter({
         imageUrl: true,
         githubUserId: true,
         auth0Sub: true,
+        passwordHash: true,
         accountType: true,
         credits: true,
         plan: true,
@@ -70,9 +71,14 @@ export const settingsRouter = createTRPCRouter({
       [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
     const preferredCountry = normalizeCountryCode(user.preferredCountry);
     const authProviders: string[] = [];
-    if (user.auth0Sub) authProviders.push("Auth0");
+    if (user.auth0Sub?.startsWith("google-oauth2|")) authProviders.push("Google");
+    else if (user.auth0Sub) authProviders.push("Auth0");
     if (user.githubUserId) authProviders.push("GitHub");
-    if (user.accountType === "DEMO") authProviders.push("Demo");
+    if (user.passwordHash && !user.auth0Sub && !user.githubUserId) {
+      authProviders.push(user.accountType === "DEMO" ? "Demo" : "Email");
+    } else if (user.accountType === "DEMO") {
+      authProviders.push("Demo");
+    }
     return {
       id: user.id,
       email: user.emailAdress,

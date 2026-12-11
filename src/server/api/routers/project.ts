@@ -64,7 +64,7 @@ import {
   type ProjectOverviewJson,
 } from "@/lib/github-overview";
 import {
-  buildChangelogBetweenRefs,
+  buildCompareBetweenRefs,
   createDraftRelease,
   createGithubTag,
   listRepoTags,
@@ -1899,6 +1899,45 @@ export const projectRouter = createTRPCRouter({
       return await listRepoTags(githubToken ?? "", membership.project.githubUrl);
     }),
 
+  /** Tag-to-tag differentiation (commits, files, stats). No AI credits. */
+  compareGithubTags: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        baseTag: releaseTagSchema,
+        headTag: releaseTagSchema,
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      if (input.baseTag === input.headTag) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Pick two different tags to compare.",
+        });
+      }
+      const githubToken = await resolveProjectGithubToken(input.projectId);
+      try {
+        return await buildCompareBetweenRefs({
+          token: githubToken ?? "",
+          githubUrl: membership.project.githubUrl,
+          base: input.baseTag,
+          head: input.headTag,
+        });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Could not compare tags.";
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message,
+        });
+      }
+    }),
+
   generateChangelog: protectedProcedure
     .input(
       z.object({
@@ -1937,7 +1976,7 @@ export const projectRouter = createTRPCRouter({
       });
 
       try {
-        const draft = await buildChangelogBetweenRefs({
+        const comparison = await buildCompareBetweenRefs({
           token: githubToken ?? "",
           githubUrl: project.githubUrl,
           base: input.baseTag,
@@ -1946,20 +1985,35 @@ export const projectRouter = createTRPCRouter({
 
         const notes = await summariseChangelog({
           repo: project.githubUrl,
-          base: draft.base,
-          head: draft.head,
-          commits: draft.commits,
-          pulls: draft.pulls,
+          base: comparison.base,
+          head: comparison.head,
+          commits: comparison.commits,
+          pulls: comparison.pulls,
+          stats: {
+            totalCommits: comparison.totalCommits,
+            filesChanged: comparison.filesChanged,
+            additions: comparison.additions,
+            deletions: comparison.deletions,
+          },
+          files: comparison.files,
         });
 
         const title = await generateReleaseTitle({
           repo: project.githubUrl,
-          head: draft.head,
+          head: comparison.head,
           notes,
-          pulls: draft.pulls,
+          pulls: comparison.pulls,
         });
 
-        return { ...draft, notes, title };
+        return {
+          base: comparison.base,
+          head: comparison.head,
+          compareUrl: comparison.compareUrl,
+          commits: comparison.commits,
+          pulls: comparison.pulls,
+          notes,
+          title,
+        };
       } catch (error) {
         await refundCredits({
           userId: ctx.user.userId!,

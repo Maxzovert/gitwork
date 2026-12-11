@@ -1,41 +1,22 @@
 "use server";
 
-import { compare } from "bcryptjs";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import {
-  APP_SESSION_COOKIE,
-  appSessionCookieOptions,
-  createAppSessionToken,
-} from "@/lib/app-session";
-import { rateLimit } from "@/lib/rate-limit";
 import { safeReturnTo } from "@/lib/safe-return-to";
-import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
-import { db } from "@/server/db";
-
-const DB_CONNECTION =
-  process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication";
-
-function auth0Domain() {
-  const domain = process.env.AUTH0_DOMAIN?.replace(/^https?:\/\//, "").replace(
-    /\/$/,
-    "",
-  );
-  if (!domain) throw new Error("AUTH0_DOMAIN is not configured");
-  return domain;
-}
-
-function clientId() {
-  const id = process.env.AUTH0_CLIENT_ID;
-  if (!id) throw new Error("AUTH0_CLIENT_ID is not configured");
-  return id;
-}
 
 export type AuthActionState = {
   error?: string;
   ok?: boolean;
 };
+
+function splitName(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return {
+    firstName: parts[0] ?? null,
+    lastName: parts.length > 1 ? parts.slice(1).join(" ") : null,
+  };
+}
 
 export async function signUpWithEmail(
   _prev: AuthActionState,
@@ -59,48 +40,98 @@ export async function signUpWithEmail(
     return { error: "Password must be at least 8 characters." };
   }
 
-  try {
-    const res = await fetch(`https://${auth0Domain()}/dbconnections/signup`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_id: clientId(),
-        email,
-        password,
-        connection: DB_CONNECTION,
-        name: name || undefined,
-      }),
-    });
+  const [{ rateLimit }, { db }, { hashPassword }, appSession] =
+    await Promise.all([
+      import("@/lib/rate-limit"),
+      import("@/server/db"),
+      import("@/lib/password"),
+      import("@/lib/app-session"),
+    ]);
 
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        description?: string;
-        message?: string;
-        code?: string;
-      } | null;
-      if (body?.code === "user_exists" || /exist/i.test(body?.description ?? "")) {
-        return {
-          error: "An account with this email already exists. Sign in instead.",
-        };
-      }
-      return {
-        error:
-          body?.description ||
-          body?.message ||
-          "Could not create your account. Check Auth0 Database connection is enabled.",
-      };
-    }
-  } catch {
-    return { error: "Could not reach Auth0. Try again in a moment." };
+  const limited = await rateLimit({
+    key: `email-signup:${email}`,
+    limit: 8,
+    windowMs: 15 * 60_000,
+  });
+  if (!limited.ok) {
+    return { error: "Too many attempts. Try again later." };
   }
 
-  const params = new URLSearchParams({
-    returnTo,
-    login_hint: email,
-    prompt: "login",
-    screen_hint: "login",
+  const existing = await db.user.findFirst({
+    where: { emailAdress: { equals: email, mode: "insensitive" } },
+    select: {
+      passwordHash: true,
+      auth0Sub: true,
+      githubUserId: true,
+    },
   });
-  redirect(`/auth/login?${params.toString()}`);
+  if (existing?.passwordHash) {
+    return {
+      error: "An account with this email already exists. Sign in instead.",
+    };
+  }
+  if (existing?.auth0Sub || existing?.githubUserId) {
+    return {
+      error:
+        "This email is already used with Google or GitHub. Continue with that instead.",
+    };
+  }
+
+  let passwordHash: string;
+  try {
+    passwordHash = await hashPassword(password);
+  } catch {
+    return { error: "Password sign-up is not configured on this server." };
+  }
+
+  const { firstName, lastName } = splitName(name);
+  let user: {
+    id: string;
+    emailAdress: string;
+    firstName: string | null;
+    lastName: string | null;
+    sessionVersion: number;
+  };
+  try {
+    user = await db.user.create({
+      data: {
+        emailAdress: email,
+        passwordHash,
+        firstName,
+        lastName,
+        accountType: "REAL",
+      },
+      select: {
+        id: true,
+        emailAdress: true,
+        firstName: true,
+        lastName: true,
+        sessionVersion: true,
+      },
+    });
+  } catch {
+    return {
+      error: "An account with this email already exists. Sign in instead.",
+    };
+  }
+
+  const displayName =
+    [user.firstName, user.lastName].filter(Boolean).join(" ") || email;
+  const token = await appSession.createAppSessionToken({
+    userId: user.id,
+    email: user.emailAdress,
+    name: displayName,
+    signedInWithGithub: false,
+    authMethod: "password",
+    sessionVersion: user.sessionVersion,
+  });
+  const jar = await cookies();
+  jar.set(
+    appSession.APP_SESSION_COOKIE,
+    token,
+    appSession.appSessionCookieOptions(),
+  );
+  redirect(returnTo || "/projects");
 }
 
 export async function signInWithEmail(
@@ -121,6 +152,16 @@ export async function signInWithEmail(
     return { error: "Email and password are required." };
   }
 
+  // Lazy-import server-only deps so the client action boundary stays thin for Turbopack.
+  const [{ rateLimit }, { db }, { verifyPassword }, appSession, userAccess] =
+    await Promise.all([
+      import("@/lib/rate-limit"),
+      import("@/server/db"),
+      import("@/lib/password"),
+      import("@/lib/app-session"),
+      import("@/lib/user-access"),
+    ]);
+
   const limited = await rateLimit({
     key: `email-login:${email}`,
     limit: 10,
@@ -130,12 +171,8 @@ export async function signInWithEmail(
     return { error: "Too many sign-in attempts. Try again later." };
   }
 
-  // Demo accounts use the same form — local password hash, app session cookie.
-  const demo = await db.user.findFirst({
-    where: {
-      emailAdress: { equals: email, mode: "insensitive" },
-      accountType: "DEMO",
-    },
+  const account = await db.user.findFirst({
+    where: { emailAdress: { equals: email, mode: "insensitive" } },
     select: {
       id: true,
       emailAdress: true,
@@ -143,48 +180,56 @@ export async function signInWithEmail(
       lastName: true,
       imageUrl: true,
       passwordHash: true,
+      auth0Sub: true,
+      githubUserId: true,
       sessionVersion: true,
     },
   });
 
-  if (demo?.passwordHash) {
-    const ok = await compare(password, demo.passwordHash);
-    if (!ok) {
-      return { error: "Invalid email or password." };
-    }
-
-    try {
-      await assertUserNotBanned(demo.id);
-    } catch (error) {
-      return {
-        error:
-          error instanceof AccountBannedError
-            ? error.message
-            : "This account has been restricted.",
-      };
-    }
-
-    const name =
-      [demo.firstName, demo.lastName].filter(Boolean).join(" ") || "Demo user";
-    const token = await createAppSessionToken({
-      userId: demo.id,
-      email: demo.emailAdress,
-      name,
-      picture: demo.imageUrl,
-      signedInWithGithub: false,
-      sessionVersion: demo.sessionVersion,
-    });
-
-    const jar = await cookies();
-    jar.set(APP_SESSION_COOKIE, token, appSessionCookieOptions());
-    redirect(returnTo || "/projects");
+  if (account && !account.passwordHash && (account.auth0Sub || account.githubUserId)) {
+    return {
+      error:
+        "This email uses Google or GitHub. Continue with that button instead.",
+    };
   }
 
-  // Auth0 Database / Universal Login for regular email accounts.
-  const params = new URLSearchParams({
-    returnTo,
-    login_hint: email,
-    prompt: "login",
+  if (!account?.passwordHash) {
+    return { error: "Invalid email or password." };
+  }
+
+  const ok = await verifyPassword(password, account.passwordHash);
+  if (!ok) {
+    return { error: "Invalid email or password." };
+  }
+
+  try {
+    await userAccess.assertUserNotBanned(account.id);
+  } catch (error) {
+    return {
+      error:
+        error instanceof userAccess.AccountBannedError
+          ? error.message
+          : "This account has been restricted.",
+    };
+  }
+
+  const name =
+    [account.firstName, account.lastName].filter(Boolean).join(" ") || email;
+  const token = await appSession.createAppSessionToken({
+    userId: account.id,
+    email: account.emailAdress,
+    name,
+    picture: account.imageUrl,
+    signedInWithGithub: false,
+    authMethod: "password",
+    sessionVersion: account.sessionVersion,
   });
-  redirect(`/auth/login?${params.toString()}`);
+
+  const jar = await cookies();
+  jar.set(
+    appSession.APP_SESSION_COOKIE,
+    token,
+    appSession.appSessionCookieOptions(),
+  );
+  redirect(returnTo || "/projects");
 }

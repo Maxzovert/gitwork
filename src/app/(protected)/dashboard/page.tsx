@@ -8,7 +8,6 @@ import CommitLog from "./commit-log";
 import AskQuestionCard from "./ask-question";
 import IndexingPanel from "./indexing-panel";
 import MeetingCard from "./meeting-card";
-import { PageHeader } from "@/components/page-header";
 import { api } from "@/trpc/react";
 
 const Dashboard = () => {
@@ -25,11 +24,6 @@ const Dashboard = () => {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={project?.name ?? "Dashboard"}
-        description="Ask the codebase, upload meetings, and scan AI commit summaries."
-      />
-
       {project?.githubUrl ? (
         <a
           href={project.githubUrl}

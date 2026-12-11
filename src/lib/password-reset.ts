@@ -1,4 +1,3 @@
-import { hash } from "bcryptjs";
 import { randomBytes } from "crypto";
 
 import {
@@ -8,6 +7,7 @@ import {
   sendEmail,
   transactionalEmailHtml,
 } from "@/lib/email";
+import { hashPassword } from "@/lib/password";
 import { getRedis, REDIS_KEYS } from "@/lib/redis";
 import { bumpSessionVersion } from "@/lib/user-access";
 import { db } from "@/server/db";
@@ -64,14 +64,13 @@ type DemoResetPayload = {
 };
 
 /**
- * Demo accounts store passwordHash in Postgres. Issue a one-time Redis token
- * and email a Gitwork reset link via Resend.
+ * Email/password accounts store passwordHash in Postgres. Issue a one-time
+ * Redis token and email a Gitwork reset link via Resend.
  */
 export async function requestDemoPasswordReset(email: string) {
   const user = await db.user.findFirst({
     where: {
       emailAdress: { equals: email, mode: "insensitive" },
-      accountType: "DEMO",
       passwordHash: { not: null },
     },
     select: { id: true, emailAdress: true },
@@ -84,7 +83,7 @@ export async function requestDemoPasswordReset(email: string) {
   const redis = getRedis();
   if (!redis) {
     throw new Error(
-      "Password reset for demo accounts requires Upstash Redis. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.",
+      "Password reset requires Upstash Redis. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.",
     );
   }
 
@@ -116,7 +115,7 @@ export async function requestDemoPasswordReset(email: string) {
   const resetUrl = `${appBaseUrl()}/reset-password?token=${encodeURIComponent(token)}`;
   await sendEmail({
     to: user.emailAdress,
-    subject: "Reset your Gitwork demo password",
+    subject: "Reset your Gitwork password",
     html: transactionalEmailHtml({
       title: "Reset your password",
       body: `<p>We received a request to reset the password for <strong>${escapeHtml(user.emailAdress)}</strong>.</p>
@@ -155,7 +154,7 @@ export async function completeDemoPasswordReset(params: {
     throw new Error("This reset link is invalid or has expired.");
   }
 
-  const passwordHash = await hash(params.password, 12);
+  const passwordHash = await hashPassword(params.password);
   await db.user.update({
     where: { id: payload.userId },
     data: { passwordHash },
@@ -169,8 +168,8 @@ export async function completeDemoPasswordReset(params: {
 }
 
 /**
- * Unified request: try demo reset when applicable, always attempt Auth0 for
- * database users. Caller should return a generic success message.
+ * Email/password accounts reset through Redis + Resend. Other emails still
+ * go through Auth0. Caller should return a generic success message.
  */
 export async function requestPasswordReset(emailRaw: string) {
   const email = emailRaw.trim().toLowerCase();
@@ -181,7 +180,6 @@ export async function requestPasswordReset(emailRaw: string) {
   const demo = await db.user.findFirst({
     where: {
       emailAdress: { equals: email, mode: "insensitive" },
-      accountType: "DEMO",
       passwordHash: { not: null },
     },
     select: { id: true },

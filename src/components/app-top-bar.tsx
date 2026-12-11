@@ -59,7 +59,6 @@ export function AppTopBar() {
       <SidebarTrigger className="size-8 rounded-lg text-[#141413] hover:bg-white" />
 
       <div className="relative min-w-0 flex-1" ref={menuRef}>
-        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setOpen((value) => !value)}
@@ -83,20 +82,6 @@ export function AppTopBar() {
               )}
             />
           </button>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            asChild
-            className="h-8 shrink-0 rounded-lg border-[#d1cdc7] bg-white px-2.5 text-xs text-[#141413] hover:bg-[#fcfbfa]"
-          >
-            <Link href="/create">
-              <Plus className="size-3.5" />
-              Add
-            </Link>
-          </Button>
-        </div>
 
         {open ? (
           <div

@@ -14,6 +14,8 @@ export type AppSessionPayload = {
   picture?: string | null;
   /** True when this session was established via direct GitHub OAuth login. */
   signedInWithGithub: boolean;
+  /** Which login issued this JWT. Google stays on the Auth0 session, not this cookie. */
+  authMethod?: "password" | "github";
   /** Must match User.sessionVersion or the JWT is rejected. */
   sessionVersion?: number;
 };
@@ -52,6 +54,7 @@ export async function createAppSessionToken(
     name: payload.name ?? null,
     picture: payload.picture ?? null,
     signedInWithGithub: payload.signedInWithGithub,
+    authMethod: payload.authMethod ?? null,
     sessionVersion: payload.sessionVersion ?? 0,
   })
     .setProtectedHeader({ alg: "HS256" })
@@ -77,6 +80,10 @@ export async function verifyAppSessionToken(
       name: typeof payload.name === "string" ? payload.name : null,
       picture: typeof payload.picture === "string" ? payload.picture : null,
       signedInWithGithub: Boolean(payload.signedInWithGithub),
+      authMethod:
+        payload.authMethod === "password" || payload.authMethod === "github"
+          ? payload.authMethod
+          : undefined,
       sessionVersion:
         typeof payload.sessionVersion === "number" ? payload.sessionVersion : 0,
     };

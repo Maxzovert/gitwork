@@ -4,6 +4,7 @@ import { type Metadata } from "next";
 import { Sofia_Sans } from "next/font/google";
 import { Auth0Provider } from "@auth0/nextjs-auth0";
 
+import { ClearStaleServiceWorkers } from "@/components/clear-stale-service-workers";
 import { TRPCReactProvider } from "@/trpc/react";
 import { Toaster } from "sonner";
 
@@ -26,6 +27,7 @@ export default function RootLayout({
     <html lang="en" className={sofia.variable} suppressHydrationWarning>
       <body className="min-h-screen font-sans antialiased" suppressHydrationWarning>
         <Auth0Provider>
+          <ClearStaleServiceWorkers />
           <TRPCReactProvider>{children}</TRPCReactProvider>
           <Toaster richColors position="bottom-right" />
         </Auth0Provider>

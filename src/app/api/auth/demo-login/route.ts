@@ -1,4 +1,3 @@
-import { compare } from "bcryptjs";
 import { NextResponse } from "next/server";
 
 import {
@@ -6,6 +5,7 @@ import {
   createAppSessionToken,
   APP_SESSION_COOKIE,
 } from "@/lib/app-session";
+import { verifyPassword } from "@/lib/password";
 import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { safeReturnTo } from "@/lib/safe-return-to";
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const ok = await compare(password, user.passwordHash);
+  const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
     return NextResponse.json(
       { error: "Invalid demo credentials." },
@@ -110,6 +110,7 @@ export async function POST(request: Request) {
     name,
     picture: user.imageUrl,
     signedInWithGithub: false,
+    authMethod: "password",
     sessionVersion: user.sessionVersion,
   });
 

@@ -90,14 +90,19 @@ export type PlanTableRow = {
   values: Record<PlanTier, string>;
 };
 
+/** Pin locale so SSR (often en-IN) and the browser don't hydrate-mismatch. */
+function formatCount(n: number) {
+  return n.toLocaleString("en-US");
+}
+
 /** Feature comparison rows matching the product strategy table. */
 export const PLAN_TABLE_ROWS: PlanTableRow[] = [
   {
     feature: "AI credits",
     values: {
-      FREE: `${PLAN_ENTITLEMENTS.FREE.credits.amount.toLocaleString()} lifetime`,
-      BASIC: `${PLAN_ENTITLEMENTS.BASIC.credits.amount.toLocaleString()} / 30 days`,
-      PRO: `${PLAN_ENTITLEMENTS.PRO.credits.amount.toLocaleString()} / 30 days`,
+      FREE: `${formatCount(PLAN_ENTITLEMENTS.FREE.credits.amount)} lifetime`,
+      BASIC: `${formatCount(PLAN_ENTITLEMENTS.BASIC.credits.amount)} / 30 days`,
+      PRO: `${formatCount(PLAN_ENTITLEMENTS.PRO.credits.amount)} / 30 days`,
     },
   },
   {
@@ -115,9 +120,9 @@ export const PLAN_TABLE_ROWS: PlanTableRow[] = [
   {
     feature: "Files / project",
     values: {
-      FREE: PLAN_ENTITLEMENTS.FREE.maxFilesPerProject.toLocaleString(),
-      BASIC: PLAN_ENTITLEMENTS.BASIC.maxFilesPerProject.toLocaleString(),
-      PRO: PLAN_ENTITLEMENTS.PRO.maxFilesPerProject.toLocaleString(),
+      FREE: formatCount(PLAN_ENTITLEMENTS.FREE.maxFilesPerProject),
+      BASIC: formatCount(PLAN_ENTITLEMENTS.BASIC.maxFilesPerProject),
+      PRO: formatCount(PLAN_ENTITLEMENTS.PRO.maxFilesPerProject),
     },
   },
   {

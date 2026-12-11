@@ -38,13 +38,13 @@ export const PLAN_PRODUCTS = [
     id: "pro_30d",
     plan: "BASIC" as const,
     name: "Pro — 30 days",
-    description: `${PLAN_ENTITLEMENTS.BASIC.credits.amount.toLocaleString()} credits / 30 days · 500 files · full Q&A`,
+    description: `${PLAN_ENTITLEMENTS.BASIC.credits.amount.toLocaleString("en-US")} credits / 30 days · 500 files · full Q&A`,
   },
   {
     id: "plus_30d",
     plan: "PRO" as const,
     name: "Plus — 30 days",
-    description: `${PLAN_ENTITLEMENTS.PRO.credits.amount.toLocaleString()} credits / 30 days · 2,000 files · deep Q&A · meetings`,
+    description: `${PLAN_ENTITLEMENTS.PRO.credits.amount.toLocaleString("en-US")} credits / 30 days · 2,000 files · deep Q&A · meetings`,
   },
 ] as const;
 

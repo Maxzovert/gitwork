@@ -726,24 +726,44 @@ export async function summariseChangelog(input: {
   head: string;
   commits: Array<{ sha: string; message: string; author: string }>;
   pulls: Array<{ number: number; title: string }>;
+  stats?: {
+    totalCommits: number;
+    filesChanged: number;
+    additions: number;
+    deletions: number;
+  };
+  files?: Array<{ filename: string; status: string }>;
 }): Promise<string> {
+  const statsLine = input.stats
+    ? `Diff stats: ${input.stats.totalCommits} commits, ${input.stats.filesChanged} files, +${input.stats.additions}/-${input.stats.deletions}`
+    : "";
+  const filesLine = input.files?.length
+    ? `Notable files:\n${input.files
+        .slice(0, 40)
+        .map((f) => `- (${f.status}) ${f.filename}`)
+        .join("\n")}`
+    : "";
+
   try {
     const response = await withRetry(() =>
       model.generateContent([
         `You write GitHub release notes in markdown.
 Return ONLY markdown (no JSON, no code fences).
 Use sections like ## Highlights, ## Changes, ## Fixes when useful.
-Be concrete; do not invent features not implied by commits/PRs.
+Be concrete; do not invent features not implied by commits/PRs/files.
 Keep it concise (under ~400 words).
 
 Repository: ${input.repo}
 Range: ${input.base}...${input.head}
+${statsLine}
 
 Merged / referenced PRs:
 ${input.pulls.map((pr) => `- #${pr.number} ${pr.title}`).join("\n") || "(none detected)"}
 
 Commits:
 ${input.commits.map((c) => `- ${c.sha} ${c.message} (${c.author})`).join("\n")}
+
+${filesLine}
 `,
       ]),
     );

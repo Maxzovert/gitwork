@@ -2,8 +2,12 @@ import { Prisma } from "@prisma/client";
 import * as Sentry from "@sentry/nextjs";
 
 import { getSessionUser, type SessionUser } from "@/lib/auth0";
+import { isPasswordOnlyAccount } from "@/lib/password";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { db } from "@/server/db";
+
+const PASSWORD_ACCOUNT_ERROR =
+  "This email uses a password. Sign in with email and password instead of Google or GitHub.";
 
 function splitName(user: SessionUser) {
   const given = user.given_name?.trim() || null;
@@ -42,8 +46,17 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
             : [{ id: sessionKey }]),
         ],
       },
-      select: { id: true, auth0Sub: true },
+      select: {
+        id: true,
+        auth0Sub: true,
+        passwordHash: true,
+        githubUserId: true,
+      },
     });
+
+    if (existing && isPasswordOnlyAccount(existing) && auth0Sub) {
+      throw new Error(PASSWORD_ACCOUNT_ERROR);
+    }
 
     if (existing && !options?.refreshProfile) {
       await assertUserNotBanned(existing.id);
@@ -94,8 +107,17 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
     // Same verified email → same person (GitHub-first, or Auth0 issued a new `sub`).
     const byEmail = await db.user.findUnique({
       where: { emailAdress: email },
-      select: { id: true, auth0Sub: true },
+      select: {
+        id: true,
+        auth0Sub: true,
+        passwordHash: true,
+        githubUserId: true,
+      },
     });
+
+    if (byEmail && isPasswordOnlyAccount(byEmail)) {
+      throw new Error(PASSWORD_ACCOUNT_ERROR);
+    }
 
     if (byEmail) {
       if (
@@ -145,8 +167,16 @@ export async function ensureDbUser(options?: { refreshProfile?: boolean }) {
       ) {
         const again = await db.user.findUnique({
           where: { emailAdress: email },
-          select: { id: true },
+          select: {
+            id: true,
+            auth0Sub: true,
+            passwordHash: true,
+            githubUserId: true,
+          },
         });
+        if (again && isPasswordOnlyAccount(again)) {
+          throw new Error(PASSWORD_ACCOUNT_ERROR);
+        }
         if (again) {
           await assertUserNotBanned(again.id);
           await db.user.update({

@@ -11,6 +11,12 @@ const config = {
   experimental: {
     webpackMemoryOptimizations: true,
   },
+  // Next 15 expects string defines; Sentry injects booleans and can confuse Turbopack chunks.
+  compiler: {
+    define: {
+      __SENTRY_DEBUG__: "false",
+    },
+  },
   poweredByHeader: false,
   async headers() {
     return [
@@ -76,7 +82,10 @@ const config = {
   },
 };
 
-export default withSentryConfig(config, {
+// Skip Sentry's webpack/turbo wrapper in `next dev` — its boolean
+// `compiler.define` values and tunnel rewrites can break Turbopack chunk URLs
+// ("can't infer type of chunk from URL <id>"). Production builds still wrap.
+const sentryOptions = {
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
 
@@ -108,4 +117,8 @@ export default withSentryConfig(config, {
       removeDebugLogging: true,
     },
   },
-});
+};
+
+export default process.env.NODE_ENV === "development"
+  ? config
+  : withSentryConfig(config, sentryOptions);

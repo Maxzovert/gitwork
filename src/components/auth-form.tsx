@@ -96,8 +96,8 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
 
       <div className="relative flex items-center gap-3">
         <span className="h-px flex-1 bg-[#d1cdc7]" />
-        <span className="text-xs uppercase tracking-wide text-[#696969]">
-          or email
+        <span className="text-xs tracking-wide text-[#696969] uppercase">
+          or email and password
         </span>
         <span className="h-px flex-1 bg-[#d1cdc7]" />
       </div>

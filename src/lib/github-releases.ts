@@ -42,6 +42,34 @@ export type ChangelogDraft = {
   notes: string;
 };
 
+export type CompareFileChange = {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+};
+
+export type TagCompareResult = {
+  base: string;
+  head: string;
+  status: string;
+  aheadBy: number;
+  behindBy: number;
+  totalCommits: number;
+  additions: number;
+  deletions: number;
+  filesChanged: number;
+  truncated: boolean;
+  compareUrl: string;
+  commits: ChangelogCommit[];
+  pulls: ChangelogPull[];
+  files: CompareFileChange[];
+};
+
+const MAX_COMPARE_COMMITS = 80;
+const MAX_COMPARE_FILES = 100;
+const MAX_COMPARE_PULLS = 40;
+
 type GithubRequestError = { status?: number };
 
 export async function listRepoTags(
@@ -63,24 +91,34 @@ export async function listRepoTags(
   }));
 }
 
-export async function buildChangelogBetweenRefs(params: {
+export async function buildCompareBetweenRefs(params: {
   token: string;
   githubUrl: string;
   base: string;
   head: string;
-}): Promise<Omit<ChangelogDraft, "notes">> {
+}): Promise<TagCompareResult> {
+  const base = params.base.trim();
+  const head = params.head.trim();
+  if (!base || !head) {
+    throw new Error("Base and head refs are required.");
+  }
+  if (base === head) {
+    throw new Error("Pick two different tags to compare.");
+  }
+
   const { owner, repo, cleaned } = parseGithubUrl(params.githubUrl);
   const octokit = createGithubClient(params.token);
 
   const { data: comparison } = await octokit.rest.repos.compareCommits({
     owner,
     repo,
-    base: params.base,
-    head: params.head,
+    base,
+    head,
   });
 
-  const commits: ChangelogCommit[] = (comparison.commits ?? [])
-    .slice(-80)
+  const allCommits = comparison.commits ?? [];
+  const commits: ChangelogCommit[] = allCommits
+    .slice(-MAX_COMPARE_COMMITS)
     .map((commit) => ({
       sha: commit.sha.slice(0, 7),
       message: commit.commit.message.split("\n")[0] ?? commit.sha,
@@ -93,7 +131,7 @@ export async function buildChangelogBetweenRefs(params: {
   const pulls: ChangelogPull[] = [];
   const seen = new Set<number>();
 
-  for (const commit of comparison.commits ?? []) {
+  for (const commit of allCommits) {
     const match = /\(#(\d+)\)/.exec(commit.commit.message);
     if (!match?.[1]) continue;
     const number = Number(match[1]);
@@ -104,15 +142,61 @@ export async function buildChangelogBetweenRefs(params: {
       title: commit.commit.message.split("\n")[0] ?? `#${number}`,
       url: `${cleaned}/pull/${number}`,
     });
-    if (pulls.length >= 40) break;
+    if (pulls.length >= MAX_COMPARE_PULLS) break;
+  }
+
+  const rawFiles = comparison.files ?? [];
+  const truncated =
+    Boolean((comparison as { truncated?: boolean }).truncated) ||
+    rawFiles.length > MAX_COMPARE_FILES;
+
+  const files: CompareFileChange[] = rawFiles
+    .slice(0, MAX_COMPARE_FILES)
+    .map((file) => ({
+      filename: file.filename,
+      status: file.status,
+      additions: file.additions ?? 0,
+      deletions: file.deletions ?? 0,
+    }));
+
+  let additions = 0;
+  let deletions = 0;
+  for (const file of rawFiles) {
+    additions += file.additions ?? 0;
+    deletions += file.deletions ?? 0;
   }
 
   return {
-    base: params.base,
-    head: params.head,
+    base,
+    head,
+    status: comparison.status,
+    aheadBy: comparison.ahead_by ?? allCommits.length,
+    behindBy: comparison.behind_by ?? 0,
+    totalCommits: comparison.total_commits ?? allCommits.length,
+    additions,
+    deletions,
+    filesChanged: rawFiles.length,
+    truncated,
     compareUrl: comparison.html_url,
     commits,
     pulls,
+    files,
+  };
+}
+
+export async function buildChangelogBetweenRefs(params: {
+  token: string;
+  githubUrl: string;
+  base: string;
+  head: string;
+}): Promise<Omit<ChangelogDraft, "notes">> {
+  const comparison = await buildCompareBetweenRefs(params);
+  return {
+    base: comparison.base,
+    head: comparison.head,
+    compareUrl: comparison.compareUrl,
+    commits: comparison.commits,
+    pulls: comparison.pulls,
   };
 }
 
