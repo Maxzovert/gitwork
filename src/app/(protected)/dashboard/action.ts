@@ -12,6 +12,7 @@ import {
   spendCredits,
 } from "@/lib/credits";
 import { generateEmbeddings } from "@/lib/gemini";
+import { recordGeminiUsage } from "@/lib/gemini-usage";
 import { backfillNullEmbeddings } from "@/lib/github-loader";
 import { getPlanEntitlements, type QaDepth } from "@/lib/plans";
 import { db } from "@/server/db";
@@ -471,8 +472,9 @@ export async function askQuestion(params: {
 
   (async () => {
     let fullAnswer = "";
+    let usageLogged = false;
     try {
-      const { textStream } = streamText({
+      const result = streamText({
         model: google(limits.model),
         system: `You are an AI code assistant who answers questions about the codebase. Your target audience is a technical intern who is looking to understand the codebase.
 Be friendly, precise, and cite filenames from the context when relevant.
@@ -485,10 +487,22 @@ END OF CONTEXT BLOCK`,
         messages: historyMessages,
       });
 
-      for await (const delta of textStream) {
+      for await (const delta of result.textStream) {
         fullAnswer += delta;
         stream.update(delta);
       }
+
+      const usage = await result.usage;
+      await recordGeminiUsage({
+        model: limits.model,
+        purpose: "qa",
+        promptTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        totalTokens: usage.totalTokens,
+        estimated: usage.inputTokens == null && usage.outputTokens == null,
+        ok: true,
+      });
+      usageLogged = true;
 
       await db.question.create({
         data: {
@@ -511,6 +525,16 @@ END OF CONTEXT BLOCK`,
       stream.done();
     } catch (error) {
       console.error("askQuestion stream failed:", error);
+      if (!usageLogged) {
+        await recordGeminiUsage({
+          model: limits.model,
+          purpose: "qa",
+          promptTokens: 0,
+          outputTokens: 0,
+          estimated: true,
+          ok: false,
+        });
+      }
       if (spent > 0 && !fullAnswer.trim()) {
         await refundCredits({
           userId,

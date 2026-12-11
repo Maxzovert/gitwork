@@ -13,6 +13,12 @@ function isPublicPath(pathname: string) {
   if (pathname.startsWith("/sign-up")) return true;
   if (pathname.startsWith("/forgot-password")) return true;
   if (pathname.startsWith("/reset-password")) return true;
+  if (pathname.startsWith("/pricing")) return true;
+  if (pathname.startsWith("/about")) return true;
+  if (pathname.startsWith("/contact")) return true;
+  if (pathname.startsWith("/privacy")) return true;
+  if (pathname.startsWith("/terms")) return true;
+  if (pathname.startsWith("/refund")) return true;
   if (pathname.startsWith("/api/webhooks")) return true;
   if (pathname.startsWith("/monitoring")) return true;
   return false;

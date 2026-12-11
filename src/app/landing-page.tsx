@@ -1165,23 +1165,43 @@ export default function LandingPage() {
                   </a>
                 </li>
                 <li>
-                  <a href="#pricing" className="hover:underline">
+                  <Link href="/pricing" className="hover:underline">
                     Pricing
-                  </a>
+                  </Link>
                 </li>
               </ul>
             </div>
             <div>
-              <p className="eyebrow text-[#696969]">Workspace</p>
+              <p className="eyebrow text-[#696969]">Pages</p>
               <ul className="mt-4 space-y-3 text-sm font-[450]">
                 <li>
-                  <Link href="/dashboard" className="hover:underline">
-                    Dashboard
+                  <Link href="/about" className="hover:underline">
+                    About
                   </Link>
                 </li>
                 <li>
-                  <Link href="/create" className="hover:underline">
-                    Create project
+                  <Link href="/pricing" className="hover:underline">
+                    Pricing
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/contact" className="hover:underline">
+                    Contact
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/privacy" className="hover:underline">
+                    Privacy Policy
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/terms" className="hover:underline">
+                    Terms &amp; Conditions
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/refund" className="hover:underline">
+                    Refund Policy
                   </Link>
                 </li>
               </ul>
@@ -1198,13 +1218,18 @@ export default function LandingPage() {
                   </a>
                 </li>
                 <li>
-                  <a href="#story" className="hover:underline">
-                    Read the story
-                  </a>
+                  <Link href="/contact" className="hover:underline">
+                    Contact page
+                  </Link>
                 </li>
                 <li>
-                  <Link href="/sign-up" className="hover:underline">
-                    Start free ↗
+                  <Link href="/dashboard" className="hover:underline">
+                    Dashboard
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/create" className="hover:underline">
+                    Create project
                   </Link>
                 </li>
               </ul>

@@ -6,13 +6,64 @@ import {
   type PullRequestDeepInput,
   type PullRequestDeepResult,
 } from "@/lib/pr-analysis";
+import { recordGeminiUsage } from "@/lib/gemini-usage";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 
+const CHAT_MODEL = "gemini-3.1-flash-lite";
+const EMBED_MODEL = "gemini-embedding-001";
+
 // Free-tier friendly model (gemini-2.5-flash-lite is closed to new users)
 const model = genAI.getGenerativeModel({
-  model: "gemini-3.1-flash-lite",
+  model: CHAT_MODEL,
 });
+
+const embeddingModel = genAI.getGenerativeModel({
+  model: EMBED_MODEL,
+});
+
+type UsageLike = {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  totalTokenCount?: number;
+};
+
+function trackedModel(purpose: string) {
+  return {
+    generateContent: async (
+      request: Parameters<typeof model.generateContent>[0],
+    ) => {
+      try {
+        const response = await model.generateContent(request);
+        const usage = response.response.usageMetadata as UsageLike | undefined;
+        const promptTokens = usage?.promptTokenCount ?? 0;
+        const totalTokens =
+          usage?.totalTokenCount ??
+          promptTokens + (usage?.candidatesTokenCount ?? 0);
+        await recordGeminiUsage({
+          model: CHAT_MODEL,
+          purpose,
+          promptTokens,
+          outputTokens: Math.max(0, totalTokens - promptTokens),
+          totalTokens,
+          estimated: !usage,
+          ok: true,
+        });
+        return response;
+      } catch (error) {
+        await recordGeminiUsage({
+          model: CHAT_MODEL,
+          purpose,
+          promptTokens: 0,
+          outputTokens: 0,
+          estimated: true,
+          ok: false,
+        });
+        throw error;
+      }
+    },
+  };
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -62,7 +113,7 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
 export const aiSummariesCommits = async (diff: string) => {
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("commit_summary").generateContent([
         `Summarize this git diff for a busy engineer scanning a timeline.
 
 Rules:
@@ -147,7 +198,7 @@ export async function summarisePullRequest(
 ): Promise<PullRequestSummaryResult> {
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("pull_request").generateContent([
         `You are reviewing a GitHub pull request.
 Return valid JSON with this exact shape:
 {
@@ -206,7 +257,7 @@ export async function analysePullRequestDeep(
       : "";
 
   const response = await withRetry(() =>
-    model.generateContent([
+    trackedModel("pull_request_deep").generateContent([
       `You are a senior engineer reviewing a GitHub pull request for regression risk.
 Return valid JSON with this exact shape:
 {
@@ -268,7 +319,7 @@ export async function summarisePullRequestDigestOverview(
 ): Promise<PullRequestDigestOverviewResult> {
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("pull_request_digest").generateContent([
         `You are generating a weekly engineering digest for a repository.
 Return valid JSON with this exact shape:
 {
@@ -366,7 +417,7 @@ export async function generateProjectOverview(
 
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("project_overview").generateContent([
         `You explain a codebase to a beginner intern.
 Write short, easy English. 2-5 sentences per text field. If you use a technical word, add a one-line explanation.
 Return valid JSON with this exact shape:
@@ -537,7 +588,7 @@ export async function generateArchitectureAnalysis(
 
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("architecture").generateContent([
         `You are a senior engineer mapping a codebase architecture for other developers.
 Return valid JSON with this exact shape:
 {
@@ -646,7 +697,7 @@ export async function summariseCode(doc: Document) {
 
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("code_summary").generateContent([
         `You are an intelligent senior softwere engineer who speacialises in onboarding junior softwere developers onto projects.
     You are onboarding a junior softwere engineer and explaining to them the purpose of the ${doc.metadata.source}.file
     Here is the
@@ -675,12 +726,44 @@ function truncateAndNormalize(values: number[], dims = EMBEDDING_DIMS) {
 }
 
 export async function generateEmbeddings(summary: string) {
-  const embeddingModel = genAI.getGenerativeModel({
-    model: "gemini-embedding-001",
-  });
-  const result = await withRetry(() => embeddingModel.embedContent(summary));
+  const result = await withRetry(() => embedTracked(summary));
   // Default output is 3072; schema column is vector(768)
   return truncateAndNormalize(result.embedding.values);
+}
+
+async function embedTracked(summary: string) {
+  try {
+    const result = await embeddingModel.embedContent(summary);
+    const usage = (
+      result as { usageMetadata?: UsageLike }
+    ).usageMetadata;
+    let promptTokens = usage?.promptTokenCount ?? usage?.totalTokenCount ?? 0;
+    let estimated = false;
+    if (!promptTokens) {
+      promptTokens = Math.max(1, Math.ceil(summary.length / 4));
+      estimated = true;
+    }
+    await recordGeminiUsage({
+      model: EMBED_MODEL,
+      purpose: "embedding",
+      promptTokens,
+      outputTokens: 0,
+      totalTokens: promptTokens,
+      estimated,
+      ok: true,
+    });
+    return result;
+  } catch (error) {
+    await recordGeminiUsage({
+      model: EMBED_MODEL,
+      purpose: "embedding",
+      promptTokens: 0,
+      outputTokens: 0,
+      estimated: true,
+      ok: false,
+    });
+    throw error;
+  }
 }
 
 /** Short release title (no version prefix) from the release notes. */
@@ -693,7 +776,7 @@ export async function generateReleaseTitle(input: {
   const fallback = `Release ${input.head}`;
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("release_title").generateContent([
         `You write a GitHub release title.
 Return ONLY the title text: one line, max 8 words, no quotes, no markdown, no version number.
 Name the most important change in plain words. Do not invent features.
@@ -746,7 +829,7 @@ export async function summariseChangelog(input: {
 
   try {
     const response = await withRetry(() =>
-      model.generateContent([
+      trackedModel("changelog").generateContent([
         `You write GitHub release notes in markdown.
 Return ONLY markdown (no JSON, no code fences).
 Use sections like ## Highlights, ## Changes, ## Fixes when useful.
