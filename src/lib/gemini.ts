@@ -6,17 +6,13 @@ import {
   type PullRequestDeepInput,
   type PullRequestDeepResult,
 } from "@/lib/pr-analysis";
+import { generateChat, trackedChat } from "@/lib/ai/generate";
+import { reviewModelChain } from "@/lib/ai/model-chain";
 import { recordGeminiUsage } from "@/lib/gemini-usage";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 
-const CHAT_MODEL = "gemini-3.1-flash-lite";
 const EMBED_MODEL = "gemini-embedding-001";
-
-// Free-tier friendly model (gemini-2.5-flash-lite is closed to new users)
-const model = genAI.getGenerativeModel({
-  model: CHAT_MODEL,
-});
 
 const embeddingModel = genAI.getGenerativeModel({
   model: EMBED_MODEL,
@@ -29,40 +25,7 @@ type UsageLike = {
 };
 
 function trackedModel(purpose: string) {
-  return {
-    generateContent: async (
-      request: Parameters<typeof model.generateContent>[0],
-    ) => {
-      try {
-        const response = await model.generateContent(request);
-        const usage = response.response.usageMetadata as UsageLike | undefined;
-        const promptTokens = usage?.promptTokenCount ?? 0;
-        const totalTokens =
-          usage?.totalTokenCount ??
-          promptTokens + (usage?.candidatesTokenCount ?? 0);
-        await recordGeminiUsage({
-          model: CHAT_MODEL,
-          purpose,
-          promptTokens,
-          outputTokens: Math.max(0, totalTokens - promptTokens),
-          totalTokens,
-          estimated: !usage,
-          ok: true,
-        });
-        return response;
-      } catch (error) {
-        await recordGeminiUsage({
-          model: CHAT_MODEL,
-          purpose,
-          promptTokens: 0,
-          outputTokens: 0,
-          estimated: true,
-          ok: false,
-        });
-        throw error;
-      }
-    },
-  };
+  return trackedChat(purpose);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -78,6 +41,9 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
       const isDailyQuota =
         message.includes("PerDay") ||
         message.includes("GenerateRequestsPerDay");
+      if (message.includes("model chain exhausted")) {
+        throw error;
+      }
       const isModelGone =
         message.includes("404") ||
         message.toLowerCase().includes("no longer available");
@@ -255,10 +221,14 @@ export async function analysePullRequestDeep(
       ? `  "missingTests": ["source file path with no test changed alongside it"],
   "relatedHistory": ["short note linking this PR to recent commits in the same area"],`
       : "";
+  const depthNote =
+    input.depth === "basic"
+      ? " Basic depth: a short summary, up to 3 affected systems, and up to 3 reviewer checks. Do not fill missingTests or relatedHistory."
+      : input.depth === "limited"
+        ? " Limited depth: give affectedSystems, regressionRisks and reviewerFocus only."
+        : " Full depth: also fill missingTests and relatedHistory.";
 
-  const response = await withRetry(() =>
-    trackedModel("pull_request_deep").generateContent([
-      `You are a senior engineer reviewing a GitHub pull request for regression risk.
+  const prompt = `You are a senior engineer reviewing a GitHub pull request for regression risk.
 Return valid JSON with this exact shape:
 {
   "summary": "2-4 sentence summary of what the PR changes and why it matters",
@@ -270,13 +240,9 @@ ${plusSections}
 
 Rules:
 - Only reference file paths copied exactly from the allowed files list. Never invent paths.
-- Ground every risk in the diff or the file summaries. Do not speculate beyond the evidence.
+- Ground every risk in the diff, the file summaries, or the related code. Do not speculate beyond the evidence.
 - Keep each item short. Max 6 affected systems, 6 risks, 5 review items.
-- Depth: ${input.depth}.${
-        input.depth === "limited"
-          ? " Limited depth: give affectedSystems, regressionRisks and reviewerFocus only."
-          : " Full depth: also fill missingTests and relatedHistory."
-      }
+- Depth: ${input.depth}.${depthNote}
 
 Pull request title: ${input.title}
 Description: ${input.body || "(empty)"}
@@ -295,23 +261,49 @@ ${
 Indexed summaries of touched files:
 ${input.fileSummaries.map((item) => `- ${item.filename}: ${item.summary}`).join("\n") || "(none indexed)"}
 
+Related code from the index:
+${
+  input.relatedFiles.length
+    ? input.relatedFiles
+        .map(
+          (item) =>
+            `- ${item.filename}: ${item.summary}\n${item.excerpt}`,
+        )
+        .join("\n\n")
+    : "(none)"
+}
+
 ${input.recentCommits.length ? `Recent commits in this repo:\n${input.recentCommits.map((line) => `- ${line}`).join("\n")}\n` : ""}
 Allowed files:
 ${input.allowedFiles.join("\n")}
 
 Diff excerpt (${input.omittedPatchFiles.length} files omitted for size):
 ${input.patchExcerpt}
-`,
-    ]),
-  );
+`;
 
-  const parsed = parseJsonObject<Partial<PullRequestDeepResult>>(
-    response.response.text(),
-  );
-  if (!parsed?.summary) {
-    throw new Error("Deep PR analysis returned no result. Try again.");
+  const chain = reviewModelChain(input.depth);
+  let lastError: unknown;
+  for (const model of chain) {
+    try {
+      const { text } = await generateChat({
+        purpose: "pull_request_deep",
+        prompt,
+        chain: [model],
+      });
+      const parsed = parseJsonObject<Partial<PullRequestDeepResult>>(text);
+      if (parsed?.summary) {
+        return normalizePullRequestDeepResult(parsed, input);
+      }
+      lastError = new Error("Deep PR analysis returned no result. Try again.");
+      console.warn(`PR review model ${model.id} returned no summary`);
+    } catch (error) {
+      lastError = error;
+      console.warn(`PR review model ${model.id} failed`, error);
+    }
   }
-  return normalizePullRequestDeepResult(parsed, input);
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Deep PR analysis returned no result. Try again.");
 }
 
 export async function summarisePullRequestDigestOverview(

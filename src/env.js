@@ -27,6 +27,13 @@ export const env = createEnv({
     /** Upstash Redis REST (rate limits, locks, oauth state, session cache). */
     UPSTASH_REDIS_REST_URL: z.string().url().optional(),
     UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
+    /** Claude Sonnet for Pro/Plus code review. Missing key falls back to Gemini. */
+    ANTHROPIC_API_KEY: z.string().min(1).optional(),
+    ANTHROPIC_MODEL: z.string().min(1).optional(),
+    /** Voyage embeddings for new Pro/Plus repos, and reranking. */
+    VOYAGE_API_KEY: z.string().min(1).optional(),
+    VOYAGE_EMBED_MODEL: z.string().min(1).optional(),
+    VOYAGE_RERANK_MODEL: z.string().min(1).optional(),
     /** Resend transactional email (optional in local/dev) */
     RESEND_API_KEY: z.string().min(1).optional(),
     /** Verified sender, e.g. Gitwork <onboarding@resend.dev> or your domain */
@@ -60,6 +67,11 @@ export const env = createEnv({
     STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
     UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL,
+    VOYAGE_API_KEY: process.env.VOYAGE_API_KEY,
+    VOYAGE_EMBED_MODEL: process.env.VOYAGE_EMBED_MODEL,
+    VOYAGE_RERANK_MODEL: process.env.VOYAGE_RERANK_MODEL,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     EMAIL_FROM: process.env.EMAIL_FROM,
   },

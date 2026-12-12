@@ -3,7 +3,7 @@ import {
   type PlanBillingInterval,
   priceLabelForPlan,
 } from "@/lib/billing-currency";
-import { PLAN_ENTITLEMENTS, type FeatureAccess } from "@/lib/plans";
+import { PLAN_ENTITLEMENTS, retrievalLabel, type FeatureAccess } from "@/lib/plans";
 import type { PlanTier } from "@prisma/client";
 
 function accessLabel(access: FeatureAccess) {
@@ -81,6 +81,7 @@ export function planCardHighlights(
       "Standard processing speed",
       "100 files / project · 1 seat",
       "Basic Q&A · basic overview",
+      "Standard retrieval · Gemini review",
       "Unlimited projects",
     ];
   }
@@ -90,6 +91,7 @@ export function planCardHighlights(
       "Faster indexing, summaries & answers",
       "500 files · full Q&A + snippets",
       "Limited meetings & PR digests",
+      "Advanced retrieval · Claude review",
       "Unlimited projects · 3 seats",
     ];
   }
@@ -99,6 +101,7 @@ export function planCardHighlights(
     "2,000 files · deep Q&A",
     "Meetings, digests, architecture",
     "Cross-project · 5+ seats",
+    "Deep retrieval · Claude review",
   ];
 }
 
@@ -169,6 +172,30 @@ export const PLAN_TABLE_ROWS: PlanTableRow[] = [
   {
     feature: "General AI chat",
     values: { FREE: "Yes", BASIC: "Yes", PRO: "Yes" },
+  },
+  {
+    feature: "Retrieval",
+    values: {
+      FREE: retrievalLabel("FREE"),
+      BASIC: retrievalLabel("BASIC"),
+      PRO: retrievalLabel("PRO"),
+    },
+  },
+  {
+    feature: "Code review",
+    values: {
+      FREE: "Gemini Flash",
+      BASIC: "Claude Sonnet",
+      PRO: "Claude Sonnet",
+    },
+  },
+  {
+    feature: "Embeddings",
+    values: {
+      FREE: "Gemini",
+      BASIC: "Voyage 4 Lite on new repos",
+      PRO: "Voyage 4 Lite on new repos",
+    },
   },
   {
     feature: "Codebase Q&A",

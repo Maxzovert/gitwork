@@ -24,6 +24,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.21",
     "@ai-sdk/google": "^4.0.24",
     "@ai-sdk/rsc": "^3.0.37",
     "@auth0/nextjs-auth0": "^4.30.0",

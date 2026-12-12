@@ -28,6 +28,7 @@ import {
 } from "@/lib/github-prs";
 import {
   buildPullRequestDeepInput,
+  cacheSatisfies,
   type PullRequestDeepResult,
 } from "@/lib/pr-analysis";
 import {
@@ -48,8 +49,13 @@ import {
   getPlanEntitlements,
   planAllows,
   planDisplayLabel,
+  prReviewCost,
   requiredPlanForFeature,
+  retrievalLevelForPlan,
+  reviewDepthForPlan,
 } from "@/lib/plans";
+import { retrieveCode } from "@/lib/retrieval";
+import { excerptForRetrieval, extractSearchTerms } from "@/lib/retrieval-rank";
 import {
   analysePullRequestDeep,
   generateArchitectureAnalysis,
@@ -1013,18 +1019,9 @@ export const projectRouter = createTRPCRouter({
         where: { id: ctx.user.userId! },
         select: { plan: true },
       });
-      const entitlements = getPlanEntitlements(actor?.plan);
-      if (!planAllows(entitlements.prDigest)) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: new PlanForbiddenError("Deep PR analysis", "Pro").message,
-        });
-      }
-      const depth = entitlements.prDigest === true ? "full" : "limited";
-      const cost =
-        depth === "full"
-          ? AI_CREDIT_COSTS.PR_DEEP_FULL
-          : AI_CREDIT_COSTS.PR_DEEP_LIMITED;
+      const depth = reviewDepthForPlan(actor?.plan);
+      const retrievalLevel = retrievalLevelForPlan(actor?.plan);
+      const cost = prReviewCost(depth);
 
       const githubToken = await resolveProjectGithubToken(input.projectId);
       const pr = await fetchPullRequestForAnalysis({
@@ -1047,15 +1044,11 @@ export const projectRouter = createTRPCRouter({
         },
       };
 
-      // A "full" cache entry also satisfies a "limited" request.
+      // A deeper cached review satisfies a shallower request. The reverse does not.
       const cached = await ctx.db.pullRequestAnalysis.findUnique({
         where: cacheKey,
       });
-      if (
-        cached &&
-        !input.force &&
-        (cached.depth === depth || cached.depth === "full")
-      ) {
+      if (cached && !input.force && cacheSatisfies(cached.depth, depth)) {
         return {
           prNumber: pr.number,
           headSha: pr.headSha,
@@ -1105,6 +1098,32 @@ export const projectRouter = createTRPCRouter({
           keyFiles: mod.keyFiles ?? [],
         }));
 
+        const reviewQuery = `${pr.title}\n${pr.body ?? ""}\n${filenames.slice(0, 20).join("\n")}`;
+        let relatedFiles: Array<{ filename: string; summary: string; excerpt: string }> = [];
+        try {
+          const related = await retrieveCode({
+            projectId: project.id,
+            branch: branch === "HEAD" ? null : branch,
+            query: reviewQuery,
+            level: retrievalLevel,
+            seedLimit: depth === "full" ? 12 : depth === "limited" ? 6 : 4,
+            architectureFiles: modules.flatMap((mod) => mod.keyFiles),
+          });
+          const excerptChars = depth === "full" ? 4_000 : depth === "limited" ? 2_500 : 1_500;
+          relatedFiles = related.map((hit) => ({
+            filename: hit.filename,
+            summary: hit.summary,
+            excerpt: excerptForRetrieval(
+              hit.sourcecode,
+              retrievalLevel,
+              excerptChars,
+              extractSearchTerms(reviewQuery),
+            ),
+          }));
+        } catch (error) {
+          console.error("PR retrieval failed, reviewing the diff only", error);
+        }
+
         const deepInput = buildPullRequestDeepInput({
           depth,
           title: pr.title,
@@ -1115,6 +1134,7 @@ export const projectRouter = createTRPCRouter({
           recentCommits: recentCommits.map(
             (commit) => commit.commitMessage.split("\n")[0] ?? "",
           ),
+          relatedFiles,
         });
 
         const result = await analysePullRequestDeep(deepInput);

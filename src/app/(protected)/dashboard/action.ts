@@ -11,10 +11,11 @@ import {
   refundCredits,
   spendCredits,
 } from "@/lib/credits";
-import { generateEmbeddings } from "@/lib/gemini";
 import { recordGeminiUsage } from "@/lib/gemini-usage";
 import { backfillNullEmbeddings } from "@/lib/github-loader";
-import { getPlanEntitlements, type QaDepth } from "@/lib/plans";
+import { getPlanEntitlements, retrievalLevelForPlan, type QaDepth } from "@/lib/plans";
+import { retrieveCode } from "@/lib/retrieval";
+import { excerptForRetrieval, extractSearchTerms } from "@/lib/retrieval-rank";
 import { db } from "@/server/db";
 
 const google = createGoogleGenerativeAI({
@@ -65,82 +66,6 @@ async function getProjectBranch(projectId: string, branchOverride?: string | nul
   return project?.activeBranch ?? project?.defaultBranch ?? null;
 }
 
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "the",
-  "is",
-  "are",
-  "was",
-  "were",
-  "be",
-  "been",
-  "being",
-  "to",
-  "of",
-  "in",
-  "on",
-  "for",
-  "with",
-  "as",
-  "by",
-  "at",
-  "from",
-  "or",
-  "and",
-  "how",
-  "what",
-  "where",
-  "when",
-  "why",
-  "which",
-  "who",
-  "does",
-  "do",
-  "did",
-  "can",
-  "could",
-  "should",
-  "would",
-  "will",
-  "this",
-  "that",
-  "these",
-  "those",
-  "it",
-  "its",
-  "my",
-  "me",
-  "we",
-  "you",
-  "your",
-  "our",
-  "please",
-  "tell",
-  "about",
-  "working",
-  "work",
-  "works",
-  "functionality",
-  "code",
-  "file",
-  "files",
-  "show",
-  "find",
-  "explain",
-]);
-
-function extractSearchTerms(question: string): string[] {
-  const tokens = question
-    .toLowerCase()
-    .replace(/[^a-z0-9_./+\-]+/g, " ")
-    .split(/\s+/)
-    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
-
-  const unique = [...new Set(tokens)];
-  return unique.slice(0, 6);
-}
-
 function mergeUnique(primary: SourceMatch[], secondary: SourceMatch[], limit = 10) {
   const seen = new Set<string>();
   const out: SourceMatch[] = [];
@@ -156,81 +81,6 @@ function mergeUnique(primary: SourceMatch[], secondary: SourceMatch[], limit = 1
 function truncateSource(code: string, maxChars: number) {
   if (code.length <= maxChars) return code;
   return `${code.slice(0, maxChars)}\n\n/* …truncated… */`;
-}
-
-async function searchByKeywords(
-  projectId: string,
-  terms: string[],
-  branch?: string | null,
-) {
-  if (!terms.length) return [] as SourceMatch[];
-  const resolvedBranch = await getProjectBranch(projectId, branch);
-
-  const rows: SourceMatch[] = [];
-  for (const term of terms) {
-    const pattern = `%${term}%`;
-    const hits = (await db.$queryRawUnsafe(
-      `
-      SELECT "filename", "sourcecode", "summary"
-      FROM "SourceCodeEmbeddings"
-      WHERE "projectId" = $1
-        AND ($3::text IS NULL OR "branch" = $3)
-        AND (
-          "filename" ILIKE $2
-          OR "sourcecode" ILIKE $2
-          OR "summary" ILIKE $2
-        )
-      LIMIT 10
-      `,
-      projectId,
-      pattern,
-      resolvedBranch,
-    )) as SourceMatch[];
-    rows.push(...hits);
-  }
-  return mergeUnique(rows, [], 10);
-}
-
-async function searchByVector(
-  projectId: string,
-  vectorQuery: string,
-  branch?: string | null,
-) {
-  const resolvedBranch = await getProjectBranch(projectId, branch);
-  return (await db.$queryRawUnsafe(
-    `
-    SELECT "filename", "sourcecode", "summary"
-    FROM "SourceCodeEmbeddings"
-    WHERE "projectId" = $1
-      AND ($3::text IS NULL OR "branch" = $3)
-      AND "summaryEmbeddings" IS NOT NULL
-    ORDER BY "summaryEmbeddings" <=> $2::vector
-    LIMIT 10
-    `,
-    projectId,
-    vectorQuery,
-    resolvedBranch,
-  )) as SourceMatch[];
-}
-
-async function searchSimilarFiles(
-  projectId: string,
-  question: string,
-  vectorQuery: string,
-  branch?: string | null,
-  limit = 10,
-) {
-  const terms = extractSearchTerms(question);
-  const [keywordHits, vectorHits] = await Promise.all([
-    searchByKeywords(projectId, terms, branch),
-    searchByVector(projectId, vectorQuery, branch),
-  ]);
-
-  console.log(
-    `askQuestion search terms=${JSON.stringify(terms)} keywordHits=${keywordHits.length} vectorHits=${vectorHits.length}`,
-  );
-
-  return mergeUnique(keywordHits, vectorHits, limit);
 }
 
 async function loadPinnedFiles(
@@ -343,6 +193,7 @@ export async function askQuestion(params: {
   });
   const entitlements = getPlanEntitlements(billingUser?.plan);
   const depth = entitlements.qa;
+  const retrievalLevel = retrievalLevelForPlan(billingUser?.plan);
   const limits = qaLimits(depth);
   const qaCost = qaCostForDepth(depth);
 
@@ -373,27 +224,24 @@ export async function askQuestion(params: {
   let result: SourceMatch[] = [];
 
   try {
-    const queryVector = await generateEmbeddings(searchText);
-    const vectorQuery = `[${queryVector.join(",")}]`;
-
-    result = await searchSimilarFiles(
-      params.projectId,
-      searchText,
-      vectorQuery,
+    result = await retrieveCode({
+      projectId: params.projectId,
       branch,
-      limits.hitLimit,
-    );
+      query: searchText,
+      level: retrievalLevel,
+      seedLimit: limits.hitLimit,
+    });
 
     if (!result.length) {
       const filled = await backfillNullEmbeddings(params.projectId);
       if (filled > 0) {
-        result = await searchSimilarFiles(
-          params.projectId,
-          searchText,
-          vectorQuery,
+        result = await retrieveCode({
+          projectId: params.projectId,
           branch,
-          limits.hitLimit,
-        );
+          query: searchText,
+          level: retrievalLevel,
+          seedLimit: limits.hitLimit,
+        });
       }
     }
 
@@ -433,9 +281,16 @@ export async function askQuestion(params: {
     throw error;
   }
 
+  const searchTerms = extractSearchTerms(searchText);
   let context = "";
   for (const doc of result) {
-    context += `source: ${doc.filename}\ncode content: ${truncateSource(doc.sourcecode, limits.fileChars)}\nsummary of file: ${doc.summary}\n\n`;
+    const excerpt = excerptForRetrieval(
+      doc.sourcecode,
+      retrievalLevel,
+      limits.fileChars,
+      searchTerms,
+    );
+    context += `source: ${doc.filename}\ncode content: ${excerpt}\nsummary of file: ${doc.summary}\n\n`;
   }
 
   if (!context.trim()) {

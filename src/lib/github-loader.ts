@@ -2,8 +2,15 @@ import { createHash } from "crypto";
 import { GithubRepoLoader } from "@langchain/community/document_loaders/web/github";
 import dotenv from "dotenv";
 import { Document } from "@langchain/core/documents";
-import { Prisma } from "@prisma/client";
-import { summariseCode, generateEmbeddings as embedSummary } from "./gemini";
+import { extractCodeGraph } from "@/lib/code-graph";
+import {
+  embedForProvider,
+  ensureProjectEmbeddingProvider,
+  getProjectEmbeddingProvider,
+  saveEmbedding,
+} from "@/lib/embeddings";
+import type { EmbeddingProviderId } from "@/lib/embedding-provider";
+import { summariseCode } from "./gemini";
 import { db } from "@/server/db";
 import {
   indexCost,
@@ -207,38 +214,12 @@ export async function listGithubBranches(
   };
 }
 
-/**
- * Prisma parameterized `$1::vector` often fails to cast on Neon/pgvector.
- * Inline a numeric-only vector literal via Prisma.raw, then verify it stuck.
- */
+/** Gemini 768-d helper. New indexes pass the project provider into saveEmbedding. */
 export async function saveSummaryEmbedding(
   id: string,
   embedding: number[],
 ) {
-  if (embedding.length !== 768) {
-    throw new Error(
-      `Expected 768-dim embedding, got ${embedding.length} for id ${id}`,
-    );
-  }
-
-  const vectorLiteral = `[${embedding.map(Number).join(",")}]`;
-
-  await db.$executeRaw`
-    UPDATE "SourceCodeEmbeddings"
-    SET "summaryEmbeddings" = ${Prisma.raw(`'${vectorLiteral}'::vector`)}
-    WHERE id = ${id}
-  `;
-
-  const check = (await db.$queryRawUnsafe(
-    `SELECT ("summaryEmbeddings" IS NOT NULL) AS ok
-     FROM "SourceCodeEmbeddings"
-     WHERE id = $1`,
-    id,
-  )) as Array<{ ok: boolean }>;
-
-  if (!check[0]?.ok) {
-    throw new Error(`Embedding write did not persist for id ${id}`);
-  }
+  await saveEmbedding(id, "GEMINI", embedding);
 }
 
 /** Embed filename + summary + code snippet so symbols like csv/export are searchable. */
@@ -246,15 +227,20 @@ async function embedForRetrieval(
   filename: string,
   summary: string,
   sourcecode = "",
+  provider: EmbeddingProviderId = "GEMINI",
 ) {
   const snippet = sourcecode.slice(0, 2500);
-  return embedSummary(
+  return embedForProvider(
+    provider,
     `File: ${filename}\n\nSummary: ${summary}\n\nCode:\n${snippet}`,
+    "document",
   );
 }
 
-/** Fill summaryEmbeddings for rows that were stored with NULL vectors. */
+/** Fill the project's embedding column for rows that were stored with NULL vectors. */
 export async function backfillNullEmbeddings(projectId: string) {
+  const provider = await getProjectEmbeddingProvider(projectId);
+  const column = provider === "VOYAGE" ? "voyageEmbeddings" : "summaryEmbeddings";
   const project = await db.project.findUnique({
     where: { id: projectId },
     select: { activeBranch: true, defaultBranch: true },
@@ -266,7 +252,7 @@ export async function backfillNullEmbeddings(projectId: string) {
      FROM "SourceCodeEmbeddings"
      WHERE "projectId" = $1
        AND ($2::text IS NULL OR "branch" = $2)
-       AND "summaryEmbeddings" IS NULL`,
+       AND "${column}" IS NULL`,
     projectId,
     branch ?? null,
   )) as Array<{
@@ -293,8 +279,9 @@ export async function backfillNullEmbeddings(projectId: string) {
         row.filename,
         row.summary,
         row.sourcecode,
+        provider,
       );
-      await saveSummaryEmbedding(row.id, embedding);
+      await saveEmbedding(row.id, provider, embedding);
       filled++;
       console.log(
         `Backfilled ${i + 1}/${nullRows.length}: ${row.filename}`,
@@ -350,12 +337,14 @@ async function processFileForIndexing(params: {
   projectId: string;
   branch: string;
   doc: Document;
+  provider: EmbeddingProviderId;
 }) {
-  const { projectId, branch, doc } = params;
+  const { projectId, branch, doc, provider } = params;
   const filename = String(doc.metadata.source ?? "unknown");
   const sourcecode = JSON.parse(JSON.stringify(doc.pageContent)) as string;
   const summary = await summariseCode(doc);
-  const embedding = await embedForRetrieval(filename, summary, sourcecode);
+  const graph = extractCodeGraph(filename, sourcecode);
+  const embedding = await embedForRetrieval(filename, summary, sourcecode, provider);
   const contentHash = hashContent(sourcecode);
   const blobSha =
     typeof doc.metadata.sha === "string"
@@ -378,6 +367,8 @@ async function processFileForIndexing(params: {
       contentHash,
       blobSha,
       indexedAt: new Date(),
+      imports: graph.imports,
+      symbols: graph.symbols,
     },
     create: {
       projectId,
@@ -387,10 +378,12 @@ async function processFileForIndexing(params: {
       sourcecode,
       contentHash,
       blobSha,
+      imports: graph.imports,
+      symbols: graph.symbols,
     },
   });
 
-  await saveSummaryEmbedding(row.id, embedding);
+  await saveEmbedding(row.id, provider, embedding);
   return { filename, contentHash };
 }
 
@@ -635,6 +628,7 @@ export async function runIndexingJob(
     let processedFiles = 0;
     let failedFiles = 0;
     let modifiedFiles = 0;
+    const provider = await ensureProjectEmbeddingProvider(projectId);
 
     for (let index = 0; index < filesToIndex.length; index++) {
       const doc = filesToIndex[index]!;
@@ -649,6 +643,7 @@ export async function runIndexingJob(
             projectId,
             branch,
             doc,
+            provider,
           });
           modifiedFiles++;
         }
@@ -877,6 +872,7 @@ export async function runIncrementalIndexingJob(
     let failedFiles = 0;
     let modifiedFiles = 0;
     let addedFiles = 0;
+    const provider = await ensureProjectEmbeddingProvider(projectId);
 
     for (let index = 0; index < pathsToFetch.length; index++) {
       const filename = pathsToFetch[index]!;
@@ -897,7 +893,7 @@ export async function runIncrementalIndexingJob(
             pageContent: file.content,
             metadata: { source: filename, sha: file.sha },
           });
-          await processFileForIndexing({ projectId, branch, doc });
+          await processFileForIndexing({ projectId, branch, doc, provider });
           if (isNew) addedFiles++;
           else modifiedFiles++;
         }
