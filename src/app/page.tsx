@@ -1,6 +1,13 @@
-export default async function Home() {
+import { redirect } from "next/navigation";
 
-  return (
-    <h1 className="text-red-400">Hello world</h1>
-  );
+import { getSessionUser } from "@/lib/auth0";
+import LandingPage from "./landing-page";
+
+export default async function Home() {
+  const user = await getSessionUser();
+  if (user?.userId) {
+    redirect("/projects");
+  }
+
+  return <LandingPage />;
 }

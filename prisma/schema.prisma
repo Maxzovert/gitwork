@@ -2,12 +2,76 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-    provider = "prisma-client-js"
+    provider        = "prisma-client-js"
+    // native = local/CI (e.g. GitHub Actions debian); rhel = Vercel Node runtime
+    binaryTargets   = ["native", "rhel-openssl-3.0.x"]
+    previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
-    provider = "postgresql"
-    url      = env("DATABASE_URL")
+    provider  = "postgresql"
+    url       = env("DATABASE_URL")
+    // Neon/Vercel: point DIRECT_URL at the non-pooler host for migrate/db push.
+    // DATABASE_URL should use the pooler with ?pgbouncer=true.
+    directUrl   = env("DIRECT_URL")
+    extensions  = [vector]
+}
+
+enum ProjectRole {
+    OWNER
+    MEMBER
+}
+
+enum IndexingJobStatus {
+    QUEUED
+    PROCESSING
+    COMPLETED
+    FAILED
+}
+
+enum IndexingMode {
+    FULL
+    INCREMENTAL
+}
+
+enum CreditReason {
+    QA
+    INDEX
+    OVERVIEW
+    ARCHITECTURE
+    MEETING
+    DIGEST
+    CHANGELOG
+    COMMIT_SUMMARY
+    PR_ANALYSIS
+    GRANT
+    REFUND
+    PLAN_ALLOTMENT
+}
+
+/// Product plan — entitlements (files, features, seats) are separate from AI credit balance.
+enum PlanTier {
+    FREE
+    BASIC
+    PRO
+}
+
+/// Platform staff role for the separate Gitwork admin app (not project OWNER/MEMBER).
+enum PlatformRole {
+    USER
+    ADMIN
+}
+
+enum AccountType {
+    REAL
+    DEMO
+}
+
+enum BanStatus {
+    NONE
+    BLOCKED
+    TEMP_BANNED
+    PERMANENT
 }
 
 model User {
@@ -20,9 +84,126 @@ model User {
     lastName  String?
 
     emailAdress String @unique
-    credits     Int    @default(150)
+    /// Auth0 `sub` when this row was linked from Google/email (may differ from `id` if user first signed in with GitHub).
+    auth0Sub String? @unique
+    /// GitHub numeric user id when linked via direct OAuth (login or connect).
+    githubUserId String? @unique
 
-    userToProjects userToProject[]
+    /// Spendable AI capacity pool (not a question counter).
+    credits Int @default(10000)
+    plan    PlanTier @default(FREE)
+    /// End of current credit period for BASIC/PRO. Null = lifetime (FREE).
+    creditPeriodEndsAt DateTime?
+
+    /// Staff access for the standalone admin panel. Default USER keeps product accounts unaffected.
+    platformRole PlatformRole @default(USER)
+
+    /// REAL = normal product user; DEMO = admin-created password login for demos/sandbox.
+    accountType AccountType @default(REAL)
+    banStatus   BanStatus   @default(NONE)
+    banReason   String?
+    bannedAt    DateTime?
+    /// When TEMP_BANNED, access is restored automatically after this timestamp.
+    banExpiresAt DateTime?
+    /// bcrypt hash for email/password (and admin-seeded) accounts.
+    passwordHash String?
+
+    /// AES-GCM encrypted TOTP secret (JSON EncryptedSecret). Null until setup begins.
+    totpSecretEnc String?
+    totpEnabled   Boolean   @default(false)
+    totpEnabledAt DateTime?
+    /// JSON array of bcrypt hashes for one-time backup codes.
+    totpBackupCodes Json?
+
+    /// ISO 3166-1 alpha-2. Drives billing currency (null → detect / USD default).
+    preferredCountry String? @db.VarChar(2)
+
+    /// Incremented on ban / password reset to invalidate app JWTs.
+    sessionVersion Int @default(0)
+
+    /// Stripe Customer id for subscription / promo billing (never card data).
+    stripeCustomerId String? @unique
+
+    userToProjects     userToProject[]
+    questionsAsked     Question[]
+    questionThreads    QuestionThread[]
+    invitesCreated     ProjectInvite[]
+    paymentOrders      PaymentOrder[]
+    meetingsCreated    Meeting[]
+    indexingJobs       IndexingJob[]
+    settings           UserSettings?
+    apiTokens          UserApiToken[]
+    creditTransactions CreditTransaction[]
+    planChanges        PlanChange[]        @relation("PlanChangeSubject")
+    planChangesMade    PlanChange[]        @relation("PlanChangeActor")
+    offers             Offer[]
+    couponRedemptions  CouponRedemption[]
+    promoClaim         PromoClaim?
+}
+
+/// Admin / billing plan changes for audit (per-user plan history).
+model PlanChange {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+
+    fromPlan PlanTier?
+    toPlan   PlanTier
+    reason   String?
+    /// End of period set when the change was applied (if any).
+    periodEndsAt DateTime?
+
+    userId String
+    user   User   @relation("PlanChangeSubject", fields: [userId], references: [id], onDelete: Cascade)
+
+    changedByUserId String?
+    changedBy       User?   @relation("PlanChangeActor", fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+    @@index([userId, createdAt])
+}
+
+enum ApiTokenProvider {
+    GITHUB
+    GEMINI
+    ASSEMBLYAI
+    CUSTOM
+}
+
+model UserSettings {
+    userId    String   @id
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    emailNotifications Boolean @default(true)
+    productUpdates     Boolean @default(false)
+    commitDigest       Boolean @default(true)
+    meetingAlerts      Boolean @default(true)
+    indexingAlerts     Boolean @default(true)
+
+    user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Secrets are stored as AES-256-GCM ciphertext — never plaintext.
+model UserApiToken {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    name     String
+    provider ApiTokenProvider @default(CUSTOM)
+    /// Last 4 characters for UI display only
+    lastFour String
+    ciphertext String
+    iv         String
+    authTag    String
+    /// Encryption key version for rotation (AAD-bound).
+    keyVersion Int @default(1)
+    /// GitHub login verified at save time (optional).
+    githubLogin String?
+
+    userId String
+    user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    @@index([userId, provider])
 }
 
 model Project {
@@ -33,11 +214,245 @@ model Project {
     name      String
     githubUrl String
 
+    defaultBranch      String?
+    activeBranch       String?
+    lastIndexedAt      DateTime?
+    lastIndexedCommitSha String?
+
+    webhookSecret    String?
+    githubWebhookId  Int?
+
+    overview             Json?
+    overviewGeneratedAt  DateTime?
+    overviewCommitSha    String?
+
+    architecture            Json?
+    architectureGeneratedAt DateTime?
+    architectureCommitSha   String?
+
     deletedAt DateTime?
 
-    userToProjects userToProject[]
+    userToProjects       userToProject[]
+    invites              ProjectInvite[]
+    commit               Commit[]
+    sourceCodeEmbeddings SourceCodeEmbeddings[]
+    savedQuestions       Question[]
+    questionThreads      QuestionThread[]
+    meetings             Meeting[]
+    indexingJobs         IndexingJob[]
+    branchIndexStates    BranchIndexState[]
+    creditTransactions   CreditTransaction[]
+    pullRequestAnalyses  PullRequestAnalysis[]
+}
 
-    commit Commit[]
+/// Cached deep PR analysis, keyed by PR number + head commit so unchanged PRs are never re-analysed.
+model PullRequestAnalysis {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+    prNumber Int
+    headSha  String
+    depth    String   // "limited" | "full"
+    result   Json
+    generatedAt DateTime @default(now())
+
+    @@unique([projectId, prNumber, headSha])
+    @@index([projectId, prNumber])
+}
+
+model BranchIndexState {
+    id                   String   @id @default(cuid())
+    createdAt            DateTime @default(now())
+    updatedAt            DateTime @updatedAt
+    branch               String
+    lastIndexedCommitSha String?
+    pendingIndexSha      String?
+    lastIndexedAt        DateTime?
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+    @@unique([projectId, branch])
+    @@index([projectId])
+}
+
+model CreditTransaction {
+    id           String       @id @default(cuid())
+    createdAt    DateTime     @default(now())
+    amount       Int
+    balanceAfter Int
+    reason       CreditReason
+    referenceId  String?
+
+    userId    String
+    user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+    projectId String?
+    project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+    @@index([userId, createdAt])
+    @@index([projectId])
+    @@index([referenceId])
+}
+
+enum PaymentProviderKind {
+    STRIPE
+    RAZORPAY
+    CASHFREE
+    PADDLE
+}
+
+enum PaymentOrderKind {
+    CREDITS
+    PLAN
+}
+
+enum PaymentOrderStatus {
+    PENDING
+    PAID
+    FULFILLED
+    FAILED
+    CANCELLED
+}
+
+/// Canonical local order — fulfillment never trusts provider metadata alone.
+model PaymentOrder {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    provider   PaymentProviderKind
+    /// Provider checkout / payment id (e.g. Stripe session id). Unique per provider.
+    externalId String?
+    /// Provider webhook / event id for delivery idempotency.
+    providerEventId String?
+
+    kind       PaymentOrderKind
+    status     PaymentOrderStatus @default(PENDING)
+
+    productId  String
+    /// Expected amount in minor units (cents/paise) after discounts.
+    amountMinor Int
+    /// Catalog price before offer/coupon.
+    originalAmountMinor Int?
+    discountMinor       Int     @default(0)
+    currency   String @db.VarChar(3)
+    /// For CREDITS: credits to grant. For PLAN: ignored (use planTier).
+    credits    Int?
+    planTier   PlanTier?
+
+    offerId    String?
+    offer      Offer?  @relation(fields: [offerId], references: [id], onDelete: SetNull)
+    couponId   String?
+    coupon     Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
+    couponCode String?
+
+    userId String
+    user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    fulfilledAt DateTime?
+
+    @@unique([provider, externalId])
+    @@unique([provider, providerEventId])
+    @@index([userId, createdAt])
+    @@index([status])
+    @@index([offerId])
+    @@index([couponId])
+}
+
+enum DiscountType {
+    PERCENT
+    FIXED
+}
+
+enum OfferScope {
+    ALL
+    PLANS
+    CREDITS
+}
+
+/// Admin-managed promo shown in Gitwork payments (auto-applied when eligible).
+model Offer {
+    id          String   @id @default(cuid())
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+
+    title       String
+    description String?
+    badgeLabel  String?
+    active      Boolean  @default(true)
+    priority    Int      @default(0)
+
+    discountType  DiscountType
+    /// PERCENT: 1–100. FIXED: minor units in `fixedCurrency`.
+    discountValue Int
+    fixedCurrency String? @db.VarChar(3)
+
+    scope      OfferScope @default(ALL)
+    /// Empty = every product in scope. Else catalog ids (pro_30d, topup_50k, …).
+    productIds String[]   @default([])
+
+    /// When set, only this user sees/gets the offer.
+    userId String?
+    user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    startsAt DateTime?
+    endsAt   DateTime?
+
+    paymentOrders PaymentOrder[]
+
+    @@index([active, priority])
+    @@index([userId])
+    @@index([startsAt, endsAt])
+}
+
+/// Admin-managed coupon codes entered at checkout.
+model Coupon {
+    id          String   @id @default(cuid())
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+
+    code        String   @unique
+    description String?
+    active      Boolean  @default(true)
+
+    discountType  DiscountType
+    discountValue Int
+    fixedCurrency String? @db.VarChar(3)
+
+    scope      OfferScope @default(ALL)
+    productIds String[]   @default([])
+
+    maxRedemptions Int?
+    maxPerUser     Int      @default(1)
+    redemptionCount Int     @default(0)
+
+    startsAt DateTime?
+    endsAt   DateTime?
+
+    redemptions   CouponRedemption[]
+    paymentOrders PaymentOrder[]
+
+    @@index([active])
+    @@index([startsAt, endsAt])
+}
+
+model CouponRedemption {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+
+    couponId String
+    coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+    userId   String
+    user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+    orderId  String?
+
+    @@index([couponId, userId])
+    @@index([userId])
+    @@unique([couponId, orderId])
 }
 
 model userToProject {
@@ -47,11 +462,123 @@ model userToProject {
 
     userId    String
     projectId String
+    role      ProjectRole @default(OWNER)
 
     user    User    @relation(fields: [userId], references: [id])
     project Project @relation(fields: [projectId], references: [id])
 
     @@unique([userId, projectId])
+}
+
+model ProjectInvite {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    token     String      @unique
+    role      ProjectRole @default(MEMBER)
+    expiresAt DateTime?
+    revokedAt DateTime?
+
+    projectId       String
+    project         Project @relation(fields: [projectId], references: [id])
+    createdByUserId String
+    createdBy       User    @relation(fields: [createdByUserId], references: [id])
+
+    @@index([projectId])
+}
+
+model SourceCodeEmbeddings {
+    id        String   @id @default(cuid())
+    indexedAt DateTime @default(now())
+
+    summaryEmbeddings Unsupported("vector(768)")?
+    sourcecode        String
+    filename          String
+    summary           String
+    branch            String   @default("")
+    blobSha           String?
+    contentHash       String?
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id])
+
+    @@unique([projectId, branch, filename])
+    @@index([projectId, branch])
+}
+
+model IndexingJob {
+    id             String            @id @default(cuid())
+    createdAt      DateTime          @default(now())
+    updatedAt      DateTime          @updatedAt
+    startedAt      DateTime          @default(now())
+    finishedAt     DateTime?
+    status         IndexingJobStatus @default(QUEUED)
+    mode           IndexingMode      @default(FULL)
+    branch         String
+    totalFiles     Int               @default(0)
+    processedFiles Int               @default(0)
+    failedFiles    Int               @default(0)
+    addedFiles     Int               @default(0)
+    modifiedFiles  Int               @default(0)
+    removedFiles   Int               @default(0)
+    errorMessage   String?
+    commitSha      String?
+    baseSha        String?
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id])
+
+    triggeredByUserId String?
+    triggeredBy       User?   @relation(fields: [triggeredByUserId], references: [id])
+
+    @@index([projectId, createdAt])
+}
+
+model QuestionThread {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    title     String
+    branch    String
+    commitSha String?
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+    userId String
+    user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    questions Question[]
+
+    @@index([projectId, updatedAt])
+    @@index([userId])
+}
+
+model Question {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    question String
+    answer   String
+
+    fileReference Json?
+    turnIndex     Int     @default(0)
+    branch        String?
+
+    threadId String?
+    thread   QuestionThread? @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+    projectId String
+    project   Project @relation(fields: [projectId], references: [id])
+
+    userId String
+    user   User   @relation(fields: [userId], references: [id])
+
+    @@index([threadId, turnIndex])
+    @@index([projectId, createdAt])
 }
 
 model Commit {
@@ -69,4 +596,143 @@ model Commit {
     commitDate         DateTime
     // Ai generated Summary
     summary            String
+
+    @@unique([projectId, commitHash])
+}
+
+model Meeting {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    meetingUrl String
+    name       String
+    projectId  String
+    project    Project @relation(fields: [projectId], references: [id])
+
+    createdByUserId String?
+    createdBy       User?   @relation(fields: [createdByUserId], references: [id])
+
+    status MeetingStatus @default(PROCESSING)
+
+    issues Issue[]
+}
+
+model Issue {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    start    String
+    end      String
+    gist     String
+    headline String
+    summary  String
+
+    githubIssueNumber Int?
+    githubIssueUrl    String?
+
+    meetingId String
+    meeting   Meeting @relation(fields: [meetingId], references: [id])
+}
+
+enum MeetingStatus {
+    PROCESSING
+    COMPLETED
+}
+
+/// One Gemini Developer API call. Cost is a paid-tier list-price estimate, not an invoice.
+model GeminiApiUsage {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+
+    model        String
+    purpose      String
+    promptTokens Int     @default(0)
+    outputTokens Int     @default(0)
+    totalTokens  Int     @default(0)
+    /// Micro-USD. 1 USD = 1_000_000.
+    costMicroUsd Int     @default(0)
+    /// True when token counts were estimated because the API omitted usage.
+    estimated    Boolean @default(false)
+    ok           Boolean @default(true)
+
+    @@index([createdAt])
+    @@index([model])
+    @@index([purpose])
+}
+
+enum PromoClaimStatus {
+    RESERVED
+    ACTIVE_TRIAL
+    ACTIVE_PAID
+    CANCEL_AT_PERIOD_END
+    CANCELLED
+    EXPIRED
+    FAILED
+}
+
+/// Singleton-style campaign config (id = "default"). Admin-managed.
+model PromoCampaign {
+    id        String   @id @default("default")
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    enabled      Boolean @default(false)
+    maxClaims    Int     @default(100)
+    /// Successfully activated claims only (not reservations).
+    claimedCount Int     @default(0)
+
+    title       String  @default("Get 1 Month of Gitwork Pro FREE")
+    description String? @default("We're giving our first 100 users exclusive access to Gitwork Pro.")
+    badgeLabel  String? @default("1 Month FREE Pro")
+
+    expiresAt     DateTime?
+    trialDays     Int       @default(30)
+    /// Marketing Pro = PlanTier BASIC.
+    planTier      PlanTier  @default(BASIC)
+    showLanding   Boolean   @default(true)
+    showDashboard Boolean   @default(true)
+
+    /// Failed payment-method setups (analytics).
+    failedSetups Int @default(0)
+
+    claims PromoClaim[]
+}
+
+model PromoClaim {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    campaignId String        @default("default")
+    campaign   PromoCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+    userId String @unique
+    user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    status     PromoClaimStatus @default(RESERVED)
+    /// Assigned only after verified activation (1..maxClaims).
+    slotNumber Int?
+
+    reservationExpiresAt DateTime?
+
+    stripeCustomerId        String?
+    stripeSubscriptionId    String? @unique
+    stripeCheckoutSessionId String? @unique
+
+    trialStartsAt    DateTime?
+    trialEndsAt      DateTime?
+    currentPeriodEnd DateTime?
+    cancelAtPeriodEnd Boolean  @default(false)
+    cancelledAt       DateTime?
+
+    paymentMethodBrand String?
+    paymentMethodLast4 String?
+
+    lastError String?
+
+    @@index([campaignId, status])
+    @@index([status, reservationExpiresAt])
+    @@unique([campaignId, slotNumber])
 }

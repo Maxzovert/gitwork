@@ -1,122 +1,205 @@
 import { db } from "@/server/db";
-import { Octokit } from "octokit";
-import axios from "axios";
 import { aiSummariesCommits } from "./gemini";
+import {
+  createGithubClient,
+  fallbackOctokit,
+  resolveProjectGithubToken,
+} from "./github-auth";
+import { parseGithubUrl } from "./github-url";
+import type { GithubPushCommit } from "./github-webhook";
 
-export const octokit = new Octokit({
-  auth: process.env.GITHUB_TOKEN,
-});
+/** @deprecated Prefer createGithubClient / resolveProjectGithubToken */
+export const octokit = fallbackOctokit;
 
-// const githubUrl = "https://github.com/Maxzovert/thryve";
-
-type Response = {
+export type CommitInput = {
   commitHash: string;
   commitMessage: string;
   commitAuthorName: string;
   commitAuthorAvatar: string;
-  commitDate: string;
+  commitDate: string | Date;
 };
 
 export const getCommitHashes = async (
   githubUrl: string,
-): Promise<Response[]> => {
-  let [owner, repo] = githubUrl.split("/").slice(-2);
-  repo = repo?.replace(/\.git$/, "");
-  if (!owner || !repo) {
-    throw new Error("Invalid github url");
-  }
-  const { data } = await octokit.rest.repos.listCommits({
+  githubToken?: string,
+): Promise<CommitInput[]> => {
+  const { owner, repo } = parseGithubUrl(githubUrl);
+  const client = createGithubClient(githubToken);
+  const { data } = await client.rest.repos.listCommits({
     owner,
     repo,
+    per_page: 15,
   });
   const sortedCommits = data.sort(
-    (a: any, b: any) =>
-      new Date(b.commit.author.date).getTime() -
-      new Date(a.commit.author.date).getTime(),
-  ) as any[];
-  return sortedCommits.slice(0, 15).map((commit: any) => ({
-    commitHash: commit.sha as string,
+    (a, b) =>
+      new Date(b.commit.author?.date ?? 0).getTime() -
+      new Date(a.commit.author?.date ?? 0).getTime(),
+  );
+  return sortedCommits.slice(0, 15).map((commit) => ({
+    commitHash: commit.sha,
     commitMessage: commit.commit.message ?? "",
-    commitAuthorName: commit.commit?.author?.name ?? "",
-    commitAuthorAvatar: commit?.author?.avatar_url ?? "",
-    commitDate: commit.commit?.author.date ?? "",
+    commitAuthorName: commit.commit.author?.name ?? "",
+    commitAuthorAvatar: commit.author?.avatar_url ?? "",
+    commitDate: commit.commit.author?.date ?? new Date().toISOString(),
   }));
 };
 
-export const pullCommits = async (projectId: string) => {
-  const { project, githubUrl } = await fetchProjectGithubUrl(projectId);
-  const commitHashes = await getCommitHashes(githubUrl);
+export async function ingestCommits(
+  projectId: string,
+  commits: CommitInput[],
+) {
+  await fetchProjectGithubUrl(projectId);
   const unprocessedCommits = await filterUnprocessedCommits(
     projectId,
-    commitHashes,
+    commits,
   );
   if (unprocessedCommits.length === 0) {
-      return { count: 0, message: "No new commits to process" };
-    }
-  const summaryResponses = await Promise.allSettled(unprocessedCommits.map(commit => {
-    return summariesCommits(githubUrl , commit.commitHash)
-  }))
+    return { count: 0, message: "No new commits to process" };
+  }
 
-  const summarise = summaryResponses.map((response) => {
-    if(response.status === 'fulfilled'){
-      return response.value as string
-    }
-    return "No summary found"
-  })
-  console.log(summarise , "Summaries")
+  // Store the commit subject as a placeholder summary. AI summaries are
+  // generated on demand from the dashboard (Summarize button).
+  const result = await db.commit.createMany({
+    data: unprocessedCommits.map((commit) => ({
+      projectId,
+      commitHash: commit.commitHash,
+      commitMessage: commit.commitMessage,
+      commitAuthorName: commit.commitAuthorName,
+      commitAuthorAvatar: commit.commitAuthorAvatar,
+      commitDate: new Date(commit.commitDate),
+      summary: commit.commitMessage.split("\n")[0] ?? commit.commitMessage,
+    })),
+    skipDuplicates: true,
+  });
 
-  const commits = await db.commit.createMany({
-    data : summarise.map((summary , index)=> {
-      console.log(`Processing commits ${index}`)
-      return {
-        projectId : projectId,
-        commitHash : unprocessedCommits[index]!.commitHash,
-        commitMessage : unprocessedCommits[index]!.commitMessage,
-        commitAuthorName : unprocessedCommits[index]!.commitAuthorName,
-        commitAuthorAvatar : unprocessedCommits[index]!.commitAuthorAvatar,
-        commitDate : unprocessedCommits[index]!.commitDate,
-        summary
-      }
-    })
-  })
-  return commits;
+  return result;
+}
+
+export function mapPushCommits(commits: GithubPushCommit[]): CommitInput[] {
+  return commits.map((commit) => ({
+    commitHash: commit.id,
+    commitMessage: commit.message,
+    commitAuthorName: commit.author.name,
+    commitAuthorAvatar: "",
+    commitDate: commit.timestamp,
+  }));
+}
+
+export async function ingestPushCommits(
+  projectId: string,
+  commits: GithubPushCommit[],
+) {
+  return ingestCommits(projectId, mapPushCommits(commits));
+}
+
+/** One-time backfill when a project is created. */
+export const pullCommits = async (
+  projectId: string,
+  githubToken?: string,
+) => {
+  const { githubUrl } = await fetchProjectGithubUrl(projectId);
+  const token =
+    githubToken ?? (await resolveProjectGithubToken(projectId));
+  const commitHashes = await getCommitHashes(githubUrl, token);
+  return ingestCommits(projectId, commitHashes);
 };
 
-export async function summariesCommits(githubUrl: string, commitHash: string) {
-  try {
-    // Extract owner and repo from GitHub URL
-    let [owner, repo] = githubUrl.split("/").slice(-2);
-    repo = repo?.replace(/\.git$/, "");
-    
-    if (!owner || !repo) {
-      throw new Error("Invalid github url");
-    }
+function commitSubject(message: string) {
+  return message.split("\n")[0]?.trim() || message;
+}
 
-    // Use the GitHub API to get the commit diff
-    const { data } = await octokit.rest.repos.getCommit({
+/** True when `summary` looks like a real AI summary (not the placeholder subject). */
+export function hasAiCommitSummary(summary: string, commitMessage: string) {
+  const raw = summary?.trim() ?? "";
+  const subject = commitSubject(commitMessage);
+  if (!raw || raw === subject) return false;
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes("quota exceeded") ||
+    lower.includes("summary unavailable") ||
+    lower.includes("error processing")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** On-demand AI summary for one commit; persists to `Commit.summary`. */
+export async function summarizeProjectCommit(
+  projectId: string,
+  commitHash: string,
+  githubToken?: string,
+) {
+  const commit = await db.commit.findUnique({
+    where: {
+      projectId_commitHash: { projectId, commitHash },
+    },
+  });
+  if (!commit) {
+    throw new Error("Commit not found");
+  }
+
+  if (hasAiCommitSummary(commit.summary, commit.commitMessage)) {
+    return { summary: commit.summary, cached: true as const };
+  }
+
+  const { githubUrl } = await fetchProjectGithubUrl(projectId);
+  const token =
+    githubToken ?? (await resolveProjectGithubToken(projectId));
+  const summary = await summariesCommits(githubUrl, commitHash, token);
+
+  if (
+    !summary ||
+    summary.includes("quota exceeded") ||
+    summary === "Error processing commit changes" ||
+    summary === "Summary unavailable (Gemini quota exceeded)"
+  ) {
+    throw new Error(summary || "Failed to summarise commit");
+  }
+
+  await db.commit.updateMany({
+    where: { projectId, commitHash },
+    data: { summary },
+  });
+
+  return { summary, cached: false as const };
+}
+
+export async function summariesCommits(
+  githubUrl: string,
+  commitHash: string,
+  githubToken?: string,
+) {
+  try {
+    const { owner, repo } = parseGithubUrl(githubUrl);
+    const client = createGithubClient(githubToken);
+
+    const { data } = await client.rest.repos.getCommit({
       owner,
       repo,
       ref: commitHash,
     });
 
-    // Get the diff from the commit data
-    const diff = data.files?.map(file => 
-      `diff --git a/${file.filename} b/${file.filename}\n${file.patch || ''}`
-    ).join('\n') || '';
+    const diff =
+      data.files
+        ?.map(
+          (file) =>
+            `diff --git a/${file.filename} b/${file.filename}\n${file.patch || ""}`,
+        )
+        .join("\n") || "";
 
     if (!diff) {
       console.error(`No diff found for commit ${commitHash}`);
-      return "No changes found in this commit";
+      return "No meaningful changes detected";
     }
 
     const summary = await aiSummariesCommits(diff);
-    
-    if (!summary || typeof summary !== 'string' || summary.trim() === '') {
+
+    if (!summary || typeof summary !== "string" || summary.trim() === "") {
       console.error(`Invalid summary returned for commit ${commitHash}`);
       return "No meaningful changes detected";
     }
 
-    console.log(`Generated summary for ${commitHash}:`, summary);
     return summary;
   } catch (error) {
     console.error(`Error processing commit ${commitHash}:`, error);
@@ -142,21 +225,16 @@ const fetchProjectGithubUrl = async (projectId: string) => {
 
 const filterUnprocessedCommits = async (
   projectId: string,
-  commitHashes: Response[],
+  commitHashes: CommitInput[],
 ) => {
   const processedCommits = await db.commit.findMany({
     where: {
       projectId,
     },
+    select: {
+      commitHash: true,
+    },
   });
-  const unprocessedCommits = commitHashes.filter(
-    (commit) =>
-      !processedCommits.some(
-        (processedCommit) => processedCommit.commitHash === commit.commitHash,
-      ),
-  );
-
-  return unprocessedCommits;
+  const processed = new Set(processedCommits.map((commit) => commit.commitHash));
+  return commitHashes.filter((commit) => !processed.has(commit.commitHash));
 };
-
-// await pullCommits("cmagvmkr9000399h0zcn6phog").then(console.log)
