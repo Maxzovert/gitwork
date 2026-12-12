@@ -1,5 +1,6 @@
 import {
   type BillingCurrency,
+  type PlanBillingInterval,
   priceLabelForPlan,
 } from "@/lib/billing-currency";
 import { PLAN_ENTITLEMENTS, type FeatureAccess } from "@/lib/plans";
@@ -28,10 +29,11 @@ export type PlanColumn = {
 
 export function getPlanColumns(
   currency: BillingCurrency = "usd",
+  interval: PlanBillingInterval = "month",
 ): PlanColumn[] {
   return (["FREE", "BASIC", "PRO"] as const).map((id) => {
     const ent = PLAN_ENTITLEMENTS[id];
-    const price = priceLabelForPlan(id, currency);
+    const price = priceLabelForPlan(id, currency, interval);
     return {
       id,
       label: ent.label,
@@ -60,30 +62,45 @@ export const PLAN_PROCESSING_SPEED: Record<PlanTier, string> = {
   PRO: "Fastest",
 };
 
+function paidCreditLine(plan: "BASIC" | "PRO", interval: PlanBillingInterval) {
+  const amount = PLAN_ENTITLEMENTS[plan].credits.amount;
+  if (interval === "year") {
+    return `${formatCount(amount * 12)} credits / year`;
+  }
+  return `${formatCount(amount)} credits / 30 days`;
+}
+
 /** Short bullets for card / dialog layouts (not the full matrix). */
-export const PLAN_CARD_HIGHLIGHTS: Record<PlanTier, string[]> = {
-  FREE: [
-    "10,000 lifetime AI credits",
-    "Standard processing speed",
-    "100 files / project · 1 seat",
-    "Basic Q&A · basic overview",
-    "Unlimited projects",
-  ],
-  BASIC: [
-    "50,000 credits / 30 days",
-    "Faster indexing, summaries & answers",
-    "500 files · full Q&A + snippets",
-    "Limited meetings & PR digests",
-    "Unlimited projects · 3 seats",
-  ],
-  PRO: [
-    "150,000 credits / 30 days",
+export function planCardHighlights(
+  plan: PlanTier,
+  interval: PlanBillingInterval = "month",
+): string[] {
+  if (plan === "FREE") {
+    return [
+      "10,000 lifetime AI credits",
+      "Standard processing speed",
+      "100 files / project · 1 seat",
+      "Basic Q&A · basic overview",
+      "Unlimited projects",
+    ];
+  }
+  if (plan === "BASIC") {
+    return [
+      paidCreditLine("BASIC", interval),
+      "Faster indexing, summaries & answers",
+      "500 files · full Q&A + snippets",
+      "Limited meetings & PR digests",
+      "Unlimited projects · 3 seats",
+    ];
+  }
+  return [
+    paidCreditLine("PRO", interval),
     "Fastest processing priority",
     "2,000 files · deep Q&A",
     "Meetings, digests, architecture",
     "Cross-project · 5+ seats",
-  ],
-};
+  ];
+}
 
 export type PlanTableRow = {
   feature: string;
@@ -93,6 +110,22 @@ export type PlanTableRow = {
 /** Pin locale so SSR (often en-IN) and the browser don't hydrate-mismatch. */
 function formatCount(n: number) {
   return n.toLocaleString("en-US");
+}
+
+export function getPlanTableRows(
+  interval: PlanBillingInterval = "month",
+): PlanTableRow[] {
+  return PLAN_TABLE_ROWS.map((row) => {
+    if (row.feature !== "AI credits" || interval === "month") return row;
+    return {
+      ...row,
+      values: {
+        FREE: row.values.FREE,
+        BASIC: `${formatCount(PLAN_ENTITLEMENTS.BASIC.credits.amount * 12)} / year`,
+        PRO: `${formatCount(PLAN_ENTITLEMENTS.PRO.credits.amount * 12)} / year`,
+      },
+    };
+  });
 }
 
 /** Feature comparison rows matching the product strategy table. */

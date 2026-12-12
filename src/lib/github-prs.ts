@@ -348,3 +348,183 @@ export async function postPullRequestDigestComment(params: {
     htmlUrl: data.html_url ?? null,
   };
 }
+
+export type PullRequestViewerCapabilities = {
+  prNumber: number;
+  prUrl: string;
+  state: "open" | "closed";
+  isDraft: boolean;
+  merged: boolean;
+  mergeable: boolean | null;
+  mergeableState: string | null;
+  viewerLogin: string | null;
+  viewerIsAuthor: boolean;
+  canComment: boolean;
+  canApprove: boolean;
+  canMerge: boolean;
+  approveBlockedReason: string | null;
+  mergeBlockedReason: string | null;
+};
+
+function repoWriteAccess(permissions?: {
+  admin?: boolean;
+  maintain?: boolean;
+  push?: boolean;
+  triage?: boolean;
+  pull?: boolean;
+} | null) {
+  return Boolean(
+    permissions?.admin || permissions?.maintain || permissions?.push,
+  );
+}
+
+export async function getPullRequestViewerCapabilities(params: {
+  token: string;
+  githubUrl: string;
+  prNumber: number;
+}): Promise<PullRequestViewerCapabilities> {
+  const { owner, repo } = parseGithubUrl(params.githubUrl);
+  const octokit = createGithubClient(params.token);
+  const cleaned = params.githubUrl.replace(/\.git$/, "").replace(/\/$/, "");
+  const prUrl = `${cleaned}/pull/${params.prNumber}`;
+
+  const [{ data: pull }, { data: viewer }, { data: repository }] =
+    await Promise.all([
+      octokit.rest.pulls.get({
+        owner,
+        repo,
+        pull_number: params.prNumber,
+      }),
+      octokit.rest.users.getAuthenticated(),
+      octokit.rest.repos.get({ owner, repo }),
+    ]);
+
+  const viewerLogin = viewer.login ?? null;
+  const viewerIsAuthor = Boolean(
+    viewerLogin && pull.user?.login && pull.user.login === viewerLogin,
+  );
+  const canWrite = repoWriteAccess(repository.permissions);
+  const state = pull.state === "open" ? "open" : "closed";
+  const isDraft = Boolean(pull.draft);
+  const merged = Boolean(pull.merged);
+  const mergeable = typeof pull.mergeable === "boolean" ? pull.mergeable : null;
+  const mergeableState = pull.mergeable_state ?? null;
+
+  let approveBlockedReason: string | null = null;
+  if (state !== "open" || merged) {
+    approveBlockedReason = "This pull request is not open.";
+  } else if (viewerIsAuthor) {
+    approveBlockedReason = "GitHub does not allow approving your own pull request.";
+  } else if (!canWrite) {
+    approveBlockedReason =
+      "Your GitHub account needs write access to approve reviews on this repo.";
+  }
+
+  let mergeBlockedReason: string | null = null;
+  if (state !== "open" || merged) {
+    mergeBlockedReason = "This pull request is not open.";
+  } else if (isDraft) {
+    mergeBlockedReason = "Draft pull requests cannot be merged.";
+  } else if (!canWrite) {
+    mergeBlockedReason =
+      "Your GitHub account needs write access to merge this pull request.";
+  } else if (mergeable === false) {
+    mergeBlockedReason =
+      mergeableState === "dirty"
+        ? "This pull request has merge conflicts."
+        : "GitHub reports this pull request is not mergeable yet.";
+  } else if (mergeableState === "blocked") {
+    mergeBlockedReason =
+      "Merge is blocked by required reviews or status checks.";
+  }
+
+  return {
+    prNumber: params.prNumber,
+    prUrl,
+    state,
+    isDraft,
+    merged,
+    mergeable,
+    mergeableState,
+    viewerLogin,
+    viewerIsAuthor,
+    canComment: true,
+    canApprove: approveBlockedReason == null,
+    canMerge: mergeBlockedReason == null,
+    approveBlockedReason,
+    mergeBlockedReason,
+  };
+}
+
+export async function approvePullRequest(params: {
+  token: string;
+  githubUrl: string;
+  prNumber: number;
+  body?: string;
+}) {
+  const { owner, repo } = parseGithubUrl(params.githubUrl);
+  const octokit = createGithubClient(params.token);
+
+  const { data } = await octokit.rest.pulls.createReview({
+    owner,
+    repo,
+    pull_number: params.prNumber,
+    event: "APPROVE",
+    body:
+      params.body?.trim() ||
+      "Approved from Gitwork PR Digests.",
+  });
+
+  return {
+    id: data.id,
+    htmlUrl: data.html_url ?? null,
+  };
+}
+
+export async function mergePullRequest(params: {
+  token: string;
+  githubUrl: string;
+  prNumber: number;
+  commitTitle?: string;
+  mergeMethod?: "merge" | "squash" | "rebase";
+}) {
+  const { owner, repo } = parseGithubUrl(params.githubUrl);
+  const octokit = createGithubClient(params.token);
+
+  const { data } = await octokit.rest.pulls.merge({
+    owner,
+    repo,
+    pull_number: params.prNumber,
+    merge_method: params.mergeMethod ?? "squash",
+    commit_title: params.commitTitle,
+  });
+
+  return {
+    merged: Boolean(data.merged),
+    message: data.message ?? null,
+    sha: data.sha ?? null,
+  };
+}
+
+/** Free-form conversation comment on the PR (issue timeline). */
+export async function postPullRequestIssueComment(params: {
+  token: string;
+  githubUrl: string;
+  prNumber: number;
+  body: string;
+}) {
+  const { owner, repo } = parseGithubUrl(params.githubUrl);
+  const octokit = createGithubClient(params.token);
+
+  const { data } = await octokit.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: params.prNumber,
+    body: params.body,
+  });
+
+  return {
+    id: data.id,
+    htmlUrl: data.html_url ?? null,
+  };
+}

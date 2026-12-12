@@ -12,7 +12,7 @@ import {
 export const metadata: Metadata = {
   title: "Refund Policy — Gitwork",
   description:
-    "How refunds work for Gitwork Pro, Plus, and credit packs. Plans are 30-day purchases, not subscriptions.",
+    "How refunds work for Gitwork Pro, Plus, and credit packs. Plans are prepaid monthly or yearly purchases, not subscriptions.",
 };
 
 export default function RefundPage() {
@@ -20,8 +20,9 @@ export default function RefundPage() {
     <PublicPage>
       <PageIntro eyebrow="Refunds" title="Refund Policy">
         <p>
-          Pro and Plus are prepaid 30-day purchases. Credit packs are one-time
-          top-ups. Stripe charges the card. This page is how money comes back.
+          Pro and Plus are prepaid monthly or yearly purchases. Credit packs are
+          one-time top-ups. Stripe charges the card. This page is how money
+          comes back.
         </p>
         <p>Last updated December 11, 2026.</p>
       </PageIntro>
@@ -33,8 +34,9 @@ export default function RefundPage() {
               <strong>Free</strong> has no charge and nothing to refund.
             </li>
             <li>
-              <strong>Pro and Plus</strong> each last 30 days. They do not
-              renew on their own. Buying again starts another period.
+              <strong>Pro and Plus</strong> last 30 days when bought monthly, or
+              365 days when bought yearly. They do not renew on their own.
+              Buying again starts another period.
             </li>
             <li>
               <strong>Credit packs</strong> add AI credits to your balance.

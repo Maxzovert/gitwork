@@ -12,7 +12,7 @@ import { CREDIT_PACKS } from "@/lib/stripe";
 export const metadata: Metadata = {
   title: "Pricing — Gitwork",
   description:
-    "Free, Pro, and Plus. Plans are 30-day purchases. Credit packs add AI credits without changing your plan.",
+    "Free, Pro, and Plus. Plans are prepaid monthly or yearly purchases. Credit packs add AI credits without changing your plan.",
 };
 
 export default function PricingPage() {
@@ -21,8 +21,10 @@ export default function PricingPage() {
       <PageIntro eyebrow="Pricing" title="Plans unlock depth. Credits meter AI.">
         <p>
           Compare Free, Pro, and Plus. Projects are unlimited on every plan.
-          Gates are files, features, seats, and AI capacity. Pro and Plus last
-          30 days and do not renew automatically.
+          Gates are files, features, seats, and AI capacity. Pro is $8 a month
+          or $90 a year. Plus is $16 a month or $180 a year. A month lasts 30
+          days and a year lasts 365 days. Neither renews automatically. Other
+          countries are charged in their local currency.
         </p>
       </PageIntro>
 

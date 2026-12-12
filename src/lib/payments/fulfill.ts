@@ -276,10 +276,13 @@ export async function fulfillPaidOrder(params: {
     if (!plan) {
       return { ok: false, reason: "unknown_type", sessionId };
     }
+    const product = getPlanProduct(order.productId);
     await applyPlanPurchase({
       userId: order.userId,
       plan,
       referenceId: sessionId,
+      days: product?.days,
+      creditPeriods: product?.creditPeriods,
     });
     return { ok: true, kind: "plan", userId: order.userId, plan, sessionId };
   }

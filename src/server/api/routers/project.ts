@@ -17,10 +17,14 @@ import {
   startIndexingJobIfIdle,
 } from "@/lib/github-loader";
 import {
+  approvePullRequest,
   buildPullRequestDigest,
   buildPullRequestDigestReviewBody,
   fetchPullRequestForAnalysis,
+  getPullRequestViewerCapabilities,
+  mergePullRequest,
   postPullRequestDigestComment,
+  postPullRequestIssueComment,
 } from "@/lib/github-prs";
 import {
   buildPullRequestDeepInput,
@@ -845,6 +849,144 @@ export const projectRouter = createTRPCRouter({
         ...result,
         prUrl: `${membership.project.githubUrl.replace(/\.git$/, "").replace(/\/$/, "")}/pull/${input.prNumber}`,
       };
+    }),
+
+  getPullRequestCapabilities: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        prNumber: z.number().int().positive(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      return getPullRequestViewerCapabilities({
+        token: githubToken,
+        githubUrl: membership.project.githubUrl,
+        prNumber: input.prNumber,
+      });
+    }),
+
+  postPullRequestComment: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        prNumber: z.number().int().positive(),
+        body: z.string().trim().min(1).max(65000),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      const result = await postPullRequestIssueComment({
+        token: githubToken,
+        githubUrl: membership.project.githubUrl,
+        prNumber: input.prNumber,
+        body: input.body,
+      });
+      return {
+        ...result,
+        prUrl: `${membership.project.githubUrl.replace(/\.git$/, "").replace(/\/$/, "")}/pull/${input.prNumber}`,
+      };
+    }),
+
+  approvePullRequest: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        prNumber: z.number().int().positive(),
+        body: z.string().trim().max(65000).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      const capabilities = await getPullRequestViewerCapabilities({
+        token: githubToken,
+        githubUrl: membership.project.githubUrl,
+        prNumber: input.prNumber,
+      });
+      if (!capabilities.canApprove) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            capabilities.approveBlockedReason ??
+            "You cannot approve this pull request.",
+        });
+      }
+
+      try {
+        const result = await approvePullRequest({
+          token: githubToken,
+          githubUrl: membership.project.githubUrl,
+          prNumber: input.prNumber,
+          body: input.body,
+        });
+        return { ...result, prUrl: capabilities.prUrl };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Failed to approve pull request";
+        throw new TRPCError({ code: "BAD_REQUEST", message });
+      }
+    }),
+
+  mergePullRequest: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string().min(1),
+        prNumber: z.number().int().positive(),
+        mergeMethod: z.enum(["merge", "squash", "rebase"]).default("squash"),
+        commitTitle: z.string().trim().max(256).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const membership = await requireProjectMember(
+        ctx.db,
+        input.projectId,
+        ctx.user.userId!,
+      );
+      const githubToken = await requireUserGithubToken(ctx.user.userId!);
+      const capabilities = await getPullRequestViewerCapabilities({
+        token: githubToken,
+        githubUrl: membership.project.githubUrl,
+        prNumber: input.prNumber,
+      });
+      if (!capabilities.canMerge) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            capabilities.mergeBlockedReason ??
+            "You cannot merge this pull request.",
+        });
+      }
+
+      try {
+        const result = await mergePullRequest({
+          token: githubToken,
+          githubUrl: membership.project.githubUrl,
+          prNumber: input.prNumber,
+          mergeMethod: input.mergeMethod,
+          commitTitle: input.commitTitle,
+        });
+        return { ...result, prUrl: capabilities.prUrl };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Failed to merge pull request";
+        throw new TRPCError({ code: "BAD_REQUEST", message });
+      }
     }),
 
   /**

@@ -1,14 +1,17 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import type { PlanTier } from "@prisma/client";
 
-import type { BillingCurrency } from "@/lib/billing-currency";
+import {
+  type BillingCurrency,
+  type PlanBillingInterval,
+} from "@/lib/billing-currency";
 import {
   getPlanColumns,
-  PLAN_CARD_HIGHLIGHTS,
-  PLAN_COLUMNS,
-  PLAN_TABLE_ROWS,
+  getPlanTableRows,
+  planCardHighlights,
 } from "@/lib/plan-comparison";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -19,15 +22,61 @@ type PlanComparisonTableProps = {
   /** Public landing uses sign-up CTAs; credits uses upgrade handlers */
   variant?: "public" | "credits";
   className?: string;
-  onSelectPlan?: (plan: Exclude<PlanTier, "FREE">) => void;
+  onSelectPlan?: (
+    plan: Exclude<PlanTier, "FREE">,
+    interval: PlanBillingInterval,
+  ) => void;
   /** Dense matrix — use on wide pages, not in narrow dialogs */
   compact?: boolean;
   /** Card grid for dialogs / narrow widths */
   layout?: "table" | "cards";
   selecting?: boolean;
-  /** Overrides static PLAN_COLUMNS prices (from profile country). */
+  /** Overrides the default USD prices (from profile country). */
   currency?: BillingCurrency;
+  /** Monthly is 30 days. Yearly is 365 days. */
+  interval?: PlanBillingInterval;
+  onIntervalChange?: (interval: PlanBillingInterval) => void;
 };
+
+function BillingIntervalToggle({
+  interval,
+  onChange,
+}: {
+  interval: PlanBillingInterval;
+  onChange: (interval: PlanBillingInterval) => void;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="inline-flex rounded-full border border-[#d1cdc7] bg-[#f3f0ee] p-1 text-sm">
+        {(
+          [
+            { id: "month" as const, label: "Monthly" },
+            { id: "year" as const, label: "Annual" },
+          ] as const
+        ).map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            onClick={() => onChange(option.id)}
+            className={cn(
+              "rounded-full px-3 py-1.5 font-medium tracking-[-0.02em] transition-colors",
+              interval === option.id
+                ? "bg-[#141413] text-[#f3f0ee]"
+                : "text-[#696969] hover:text-[#141413]",
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-[#696969]">
+        {interval === "year"
+          ? "Billed once for 365 days. Includes 12 monthly credit allotments."
+          : "Billed once for 30 days. Does not renew automatically."}
+      </p>
+    </div>
+  );
+}
 
 function normalizePlan(plan?: PlanTier | string | null): PlanTier | null {
   if (typeof plan !== "string") return null;
@@ -43,17 +92,28 @@ export function PlanComparisonTable({
   layout = "table",
   selecting = false,
   currency,
+  interval: intervalProp,
+  onIntervalChange,
 }: PlanComparisonTableProps) {
   const normalized = normalizePlan(currentPlan);
-  const columns = currency ? getPlanColumns(currency) : PLAN_COLUMNS;
+  const [internalInterval, setInternalInterval] =
+    useState<PlanBillingInterval>("month");
+  const interval = intervalProp ?? internalInterval;
+  const setInterval = (next: PlanBillingInterval) => {
+    onIntervalChange?.(next);
+    if (intervalProp === undefined) setInternalInterval(next);
+  };
+  const columns = getPlanColumns(currency ?? "usd", interval);
+  const rows = getPlanTableRows(interval);
 
   if (layout === "cards") {
     return (
       <div className={cn("w-full", className)}>
+        <BillingIntervalToggle interval={interval} onChange={setInterval} />
         <div className="grid gap-3 sm:grid-cols-3">
           {columns.map((col) => {
             const isCurrent = normalized === col.id;
-            const highlights = PLAN_CARD_HIGHLIGHTS[col.id];
+            const highlights = planCardHighlights(col.id, interval);
             return (
               <div
                 key={col.id}
@@ -147,7 +207,7 @@ export function PlanComparisonTable({
                     <Button
                       type="button"
                       size="sm"
-                      disabled={isCurrent || selecting}
+                      disabled={(isCurrent && interval === "month") || selecting}
                       className={cn(
                         "w-full",
                         col.highlight &&
@@ -155,14 +215,19 @@ export function PlanComparisonTable({
                       )}
                       variant={col.highlight ? "default" : "outline"}
                       onClick={() =>
-                        onSelectPlan?.(col.id as Exclude<PlanTier, "FREE">)
+                        onSelectPlan?.(
+                          col.id as Exclude<PlanTier, "FREE">,
+                          interval,
+                        )
                       }
                     >
-                      {isCurrent
+                      {isCurrent && interval === "month"
                         ? "Current"
                         : selecting
                           ? "Redirecting…"
-                          : `Upgrade to ${col.label}`}
+                          : interval === "year"
+                            ? `Buy ${col.label} yearly`
+                            : `Upgrade to ${col.label}`}
                     </Button>
                   )}
                 </div>
@@ -180,6 +245,7 @@ export function PlanComparisonTable({
 
   return (
     <div className={cn("w-full", className)}>
+      <BillingIntervalToggle interval={interval} onChange={setInterval} />
       <div className="overflow-x-auto rounded-2xl border border-[#d1cdc7] bg-white">
         <table className="w-full min-w-[640px] border-collapse text-left text-sm">
           <thead>
@@ -260,7 +326,7 @@ export function PlanComparisonTable({
             </tr>
           </thead>
           <tbody>
-            {PLAN_TABLE_ROWS.map((row) => (
+            {rows.map((row) => (
               <tr
                 key={row.feature}
                 className="border-b border-[#e6e2dc] last:border-b-0"
@@ -313,14 +379,22 @@ export function PlanComparisonTable({
                         size="sm"
                         variant={col.highlight ? "default" : "outline"}
                         className="w-full"
-                        disabled={normalized === col.id || selecting}
+                        disabled={
+                          (normalized === col.id && interval === "month") ||
+                          selecting
+                        }
                         onClick={() =>
-                          onSelectPlan?.(col.id as Exclude<PlanTier, "FREE">)
+                          onSelectPlan?.(
+                            col.id as Exclude<PlanTier, "FREE">,
+                            interval,
+                          )
                         }
                       >
-                        {normalized === col.id
+                        {normalized === col.id && interval === "month"
                           ? "Current"
-                          : `Upgrade to ${col.label}`}
+                          : interval === "year"
+                            ? `Buy ${col.label} yearly`
+                            : `Upgrade to ${col.label}`}
                       </Button>
                     )}
                   </td>
@@ -331,9 +405,10 @@ export function PlanComparisonTable({
         </table>
       </div>
       <p className="mt-2 text-xs text-[#696969]">
-        Plans unlock features and allotments. AI credits meter processing —
-        projects and saved answers stay when the balance hits zero. Credit
-        amounts are a beta hypothesis.
+        Plans unlock features and allotments. A month lasts 30 days and a year
+        lasts 365 days. Neither renews automatically. AI credits meter
+        processing — projects and saved answers stay when the balance hits
+        zero.
       </p>
     </div>
   );

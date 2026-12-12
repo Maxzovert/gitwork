@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { Coins, Loader2, Tag, X } from "lucide-react";
 import { toast } from "sonner";
 
+import type { PlanBillingInterval } from "@/lib/billing-currency";
+import { planProductId, type PlanProductId } from "@/lib/stripe";
 import { api } from "@/trpc/react";
 import { Button } from "@/components/ui/button";
 import { PlanComparisonTable } from "@/components/plan-comparison-table";
@@ -24,7 +26,7 @@ type BuyCreditsDialogProps = {
 };
 
 type Selection =
-  | { kind: "plan"; productId: "pro_30d" | "plus_30d" }
+  | { kind: "plan"; productId: PlanProductId }
   | { kind: "credits"; packId: "topup_10k" | "topup_50k" | "topup_150k" };
 
 export function BuyCreditsDialog({
@@ -44,6 +46,7 @@ export function BuyCreditsDialog({
     onError: (err) => toast.error(err.message),
   });
   const [tab, setTab] = useState<"plans" | "credits">(defaultTab);
+  const [interval, setInterval] = useState<PlanBillingInterval>("month");
   const [selected, setSelected] = useState<Selection>({
     kind: "plan",
     productId: "plus_30d",
@@ -140,7 +143,10 @@ export function BuyCreditsDialog({
               onClick={() => {
                 setTab(item.id);
                 if (item.id === "plans") {
-                  setSelected({ kind: "plan", productId: "plus_30d" });
+                  setSelected({
+                    kind: "plan",
+                    productId: planProductId("PRO", interval),
+                  });
                 } else {
                   setSelected({ kind: "credits", packId: "topup_50k" });
                 }
@@ -211,12 +217,19 @@ export function BuyCreditsDialog({
               variant="credits"
               currentPlan={credits.data?.plan}
               currency={catalog.data.currency}
+              interval={interval}
+              onIntervalChange={(next) => {
+                setInterval(next);
+                setSelected({
+                  kind: "plan",
+                  productId: planProductId("PRO", next),
+                });
+              }}
               selecting={checkout.isPending}
-              onSelectPlan={(plan) => {
-                const productId = plan === "BASIC" ? "pro_30d" : "plus_30d";
+              onSelectPlan={(plan, nextInterval) => {
                 const next = {
                   kind: "plan" as const,
-                  productId: productId as "pro_30d" | "plus_30d",
+                  productId: planProductId(plan, nextInterval),
                 };
                 setSelected(next);
                 void onBuy(next);

@@ -351,11 +351,16 @@ export async function applyPlanPurchase(params: {
   userId: string;
   plan: Exclude<PlanTier, "FREE">;
   referenceId: string;
+  /** Pass length. Monthly products are 30 days; yearly products are 365. */
+  days?: number;
+  /** How many monthly credit allotments to grant. Yearly products grant 12. */
+  creditPeriods?: number;
 }) {
   const entitlements = getPlanEntitlements(params.plan);
-  const days = entitlements.credits.days ?? 30;
+  const days = params.days ?? entitlements.credits.days ?? 30;
+  const periods = Math.max(1, params.creditPeriods ?? 1);
   const periodEnd = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  const allotment = entitlements.credits.amount;
+  const allotment = entitlements.credits.amount * periods;
 
   const existing = await db.creditTransaction.findFirst({
     where: {
