@@ -21,6 +21,8 @@ function isPublicPath(pathname: string) {
   if (pathname.startsWith("/terms")) return true;
   if (pathname.startsWith("/refund")) return true;
   if (pathname.startsWith("/api/webhooks")) return true;
+  // tRPC enforces auth per-procedure (publicProcedure vs protectedProcedure).
+  if (pathname.startsWith("/api/trpc")) return true;
   if (pathname.startsWith("/monitoring")) return true;
   return false;
 }

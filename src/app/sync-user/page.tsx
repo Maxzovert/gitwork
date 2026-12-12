@@ -51,8 +51,9 @@ function SyncUserInner() {
     }, SYNC_TIMEOUT_MS);
 
     const googleLinked = searchParams.get("google") === "linked";
+    const returnTo = searchParams.get("returnTo");
 
-    void completeUserSync({ googleLinked })
+    void completeUserSync({ googleLinked, returnTo })
       .then((result) => {
         if (result.error) {
           toast.error(result.error);

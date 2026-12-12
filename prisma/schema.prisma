@@ -121,6 +121,9 @@ model User {
     /// Incremented on ban / password reset to invalidate app JWTs.
     sessionVersion Int @default(0)
 
+    /// Stripe Customer id for subscription / promo billing (never card data).
+    stripeCustomerId String? @unique
+
     userToProjects     userToProject[]
     questionsAsked     Question[]
     questionThreads    QuestionThread[]
@@ -133,6 +136,9 @@ model User {
     creditTransactions CreditTransaction[]
     planChanges        PlanChange[]        @relation("PlanChangeSubject")
     planChangesMade    PlanChange[]        @relation("PlanChangeActor")
+    offers             Offer[]
+    couponRedemptions  CouponRedemption[]
+    promoClaim         PromoClaim?
 }
 
 /// Admin / billing plan changes for audit (per-user plan history).
@@ -328,12 +334,21 @@ model PaymentOrder {
     status     PaymentOrderStatus @default(PENDING)
 
     productId  String
-    /// Expected amount in minor units (cents/paise).
+    /// Expected amount in minor units (cents/paise) after discounts.
     amountMinor Int
+    /// Catalog price before offer/coupon.
+    originalAmountMinor Int?
+    discountMinor       Int     @default(0)
     currency   String @db.VarChar(3)
     /// For CREDITS: credits to grant. For PLAN: ignored (use planTier).
     credits    Int?
     planTier   PlanTier?
+
+    offerId    String?
+    offer      Offer?  @relation(fields: [offerId], references: [id], onDelete: SetNull)
+    couponId   String?
+    coupon     Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
+    couponCode String?
 
     userId String
     user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -344,6 +359,100 @@ model PaymentOrder {
     @@unique([provider, providerEventId])
     @@index([userId, createdAt])
     @@index([status])
+    @@index([offerId])
+    @@index([couponId])
+}
+
+enum DiscountType {
+    PERCENT
+    FIXED
+}
+
+enum OfferScope {
+    ALL
+    PLANS
+    CREDITS
+}
+
+/// Admin-managed promo shown in Gitwork payments (auto-applied when eligible).
+model Offer {
+    id          String   @id @default(cuid())
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+
+    title       String
+    description String?
+    badgeLabel  String?
+    active      Boolean  @default(true)
+    priority    Int      @default(0)
+
+    discountType  DiscountType
+    /// PERCENT: 1–100. FIXED: minor units in `fixedCurrency`.
+    discountValue Int
+    fixedCurrency String? @db.VarChar(3)
+
+    scope      OfferScope @default(ALL)
+    /// Empty = every product in scope. Else catalog ids (pro_30d, topup_50k, …).
+    productIds String[]   @default([])
+
+    /// When set, only this user sees/gets the offer.
+    userId String?
+    user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    startsAt DateTime?
+    endsAt   DateTime?
+
+    paymentOrders PaymentOrder[]
+
+    @@index([active, priority])
+    @@index([userId])
+    @@index([startsAt, endsAt])
+}
+
+/// Admin-managed coupon codes entered at checkout.
+model Coupon {
+    id          String   @id @default(cuid())
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+
+    code        String   @unique
+    description String?
+    active      Boolean  @default(true)
+
+    discountType  DiscountType
+    discountValue Int
+    fixedCurrency String? @db.VarChar(3)
+
+    scope      OfferScope @default(ALL)
+    productIds String[]   @default([])
+
+    maxRedemptions Int?
+    maxPerUser     Int      @default(1)
+    redemptionCount Int     @default(0)
+
+    startsAt DateTime?
+    endsAt   DateTime?
+
+    redemptions   CouponRedemption[]
+    paymentOrders PaymentOrder[]
+
+    @@index([active])
+    @@index([startsAt, endsAt])
+}
+
+model CouponRedemption {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+
+    couponId String
+    coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+    userId   String
+    user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+    orderId  String?
+
+    @@index([couponId, userId])
+    @@index([userId])
+    @@unique([couponId, orderId])
 }
 
 model userToProject {
@@ -551,4 +660,79 @@ model GeminiApiUsage {
     @@index([createdAt])
     @@index([model])
     @@index([purpose])
+}
+
+enum PromoClaimStatus {
+    RESERVED
+    ACTIVE_TRIAL
+    ACTIVE_PAID
+    CANCEL_AT_PERIOD_END
+    CANCELLED
+    EXPIRED
+    FAILED
+}
+
+/// Singleton-style campaign config (id = "default"). Admin-managed.
+model PromoCampaign {
+    id        String   @id @default("default")
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    enabled      Boolean @default(false)
+    maxClaims    Int     @default(100)
+    /// Successfully activated claims only (not reservations).
+    claimedCount Int     @default(0)
+
+    title       String  @default("Get 1 Month of Gitwork Pro FREE")
+    description String? @default("We're giving our first 100 users exclusive access to Gitwork Pro.")
+    badgeLabel  String? @default("1 Month FREE Pro")
+
+    expiresAt     DateTime?
+    trialDays     Int       @default(30)
+    /// Marketing Pro = PlanTier BASIC.
+    planTier      PlanTier  @default(BASIC)
+    showLanding   Boolean   @default(true)
+    showDashboard Boolean   @default(true)
+
+    /// Failed payment-method setups (analytics).
+    failedSetups Int @default(0)
+
+    claims PromoClaim[]
+}
+
+model PromoClaim {
+    id        String   @id @default(cuid())
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    campaignId String        @default("default")
+    campaign   PromoCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+    userId String @unique
+    user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    status     PromoClaimStatus @default(RESERVED)
+    /// Assigned only after verified activation (1..maxClaims).
+    slotNumber Int?
+
+    reservationExpiresAt DateTime?
+
+    stripeCustomerId        String?
+    stripeSubscriptionId    String? @unique
+    stripeCheckoutSessionId String? @unique
+
+    trialStartsAt    DateTime?
+    trialEndsAt      DateTime?
+    currentPeriodEnd DateTime?
+    cancelAtPeriodEnd Boolean  @default(false)
+    cancelledAt       DateTime?
+
+    paymentMethodBrand String?
+    paymentMethodLast4 String?
+
+    lastError String?
+
+    @@index([campaignId, status])
+    @@index([status, reservationExpiresAt])
+    @@unique([campaignId, slotNumber])
 }

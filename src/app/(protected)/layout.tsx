@@ -1,10 +1,11 @@
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ensureDbUser } from "@/lib/ensure-user";
-import React from "react";
+import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Appsidebar from "./app-sidebar";
 import { AppTopBar } from "@/components/app-top-bar";
 import { AppBootGate } from "@/components/app-boot-gate";
+import { PromoClaimHost } from "@/components/promo-claim-host";
 import { getSessionUser } from "@/lib/auth0";
 import {
   hasValidMfaOk,
@@ -51,6 +52,9 @@ const SidebarLayout = async ({ children }: Props) => {
             </main>
           </div>
         </div>
+        <Suspense fallback={null}>
+          <PromoClaimHost />
+        </Suspense>
       </AppBootGate>
     </SidebarProvider>
   );

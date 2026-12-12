@@ -9,6 +9,7 @@ import {
   BookOpen,
   Bot,
   Coins,
+  Gift,
   GitPullRequestArrow,
   LayoutDashboard,
   Lock,
@@ -34,6 +35,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
+import { PromoClaimDialog } from "@/components/promo-claim-dialog";
 import { GitworkLogo } from "@/components/gitwork-logo";
 import { planAllows } from "@/lib/plans";
 import { cn } from "@/lib/utils";
@@ -44,8 +46,13 @@ function Appsidebar() {
   const { open } = useSidebar();
   const { user: auth0User } = useUser();
   const [buyOpen, setBuyOpen] = useState(false);
+  const [promoOpen, setPromoOpen] = useState(false);
   const profile = api.settings.getProfile.useQuery(undefined, {
     staleTime: 60_000,
+  });
+  const promo = api.promo.getEligibility.useQuery(undefined, {
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
   const credits = api.settings.getCredits.useQuery(undefined, {
     staleTime: 15_000,
@@ -169,6 +176,33 @@ function Appsidebar() {
         </SidebarContent>
 
         <SidebarFooter className="space-y-2 border-t border-[#d1cdc7] bg-[#f3f0ee] p-3">
+          {promo.data?.eligible && promo.data.public.showDashboard ? (
+            <button
+              type="button"
+              onClick={() => setPromoOpen(true)}
+              title={open ? undefined : "1 Month FREE Pro"}
+              className={cn(
+                "flex w-full items-center gap-3 rounded-xl border border-[#f3cfc9] bg-[#fff8f4] p-2.5 text-left transition-colors hover:bg-[#ffefe6]",
+                !open && "justify-center border-0 bg-transparent p-1.5 hover:bg-[#fff8f4]",
+              )}
+            >
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#cf4500]/15 text-[#cf4500]">
+                <Gift className="size-4" />
+              </span>
+              {open ? (
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium tracking-[-0.02em] text-[#141413]">
+                    {promo.data.public.badgeLabel ?? "1 Month FREE Pro"}
+                  </span>
+                  <span className="block text-xs text-[#cf4500]">
+                    Limited offer — {promo.data.public.remaining} left · Claim
+                    now
+                  </span>
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => setBuyOpen(true)}
@@ -242,6 +276,7 @@ function Appsidebar() {
       </Sidebar>
 
       <BuyCreditsDialog open={buyOpen} onOpenChange={setBuyOpen} />
+      <PromoClaimDialog open={promoOpen} onOpenChange={setPromoOpen} />
     </>
   );
 }

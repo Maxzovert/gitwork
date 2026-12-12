@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Coins, Loader2, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Coins, Loader2, Tag, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "@/trpc/react";
@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 type BuyCreditsDialogProps = {
@@ -47,11 +48,55 @@ export function BuyCreditsDialog({
     kind: "plan",
     productId: "plus_30d",
   });
+  const [couponCode, setCouponCode] = useState("");
+  const [couponDraft, setCouponDraft] = useState("");
+
+  const previewInput = useMemo(() => {
+    if (selected.kind === "credits") {
+      return {
+        kind: "credits" as const,
+        packId: selected.packId,
+        couponCode: couponCode || undefined,
+      };
+    }
+    return {
+      kind: "plan" as const,
+      productId: selected.productId,
+      couponCode: couponCode || undefined,
+    };
+  }, [selected, couponCode]);
+
+  const preview = api.billing.previewCheckout.useQuery(previewInput, {
+    enabled: open && Boolean(catalog.data?.configured),
+    staleTime: 5_000,
+    retry: false,
+  });
+
+  const offers = catalog.data?.offers ?? [];
+  const visibleOffers = offers.filter((offer) => {
+    if (tab === "plans") {
+      return offer.scope === "ALL" || offer.scope === "PLANS";
+    }
+    return offer.scope === "ALL" || offer.scope === "CREDITS";
+  });
 
   const onBuy = async (override?: Selection) => {
     const payload = override ?? selected;
-    const result = await checkout.mutateAsync(payload);
+    const result = await checkout.mutateAsync({
+      ...payload,
+      couponCode: couponCode || undefined,
+    });
     window.location.href = result.url;
+  };
+
+  const applyCoupon = () => {
+    const next = couponDraft.trim().toUpperCase();
+    setCouponCode(next);
+    if (!next) {
+      toast.message("Coupon cleared");
+      return;
+    }
+    toast.success(`Coupon ${next} applied`);
   };
 
   return (
@@ -113,6 +158,36 @@ export function BuyCreditsDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {visibleOffers.length ? (
+            <div className="mb-4 space-y-2">
+              {visibleOffers.map((offer) => (
+                <div
+                  key={offer.id}
+                  className="flex items-start gap-3 rounded-xl border border-[#f3cfc9] bg-[#fff8f4] px-3.5 py-3"
+                >
+                  <Tag className="mt-0.5 size-4 shrink-0 text-[#cf4500]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-[#141413]">
+                        {offer.title}
+                      </p>
+                      {offer.badgeLabel ? (
+                        <span className="rounded-full bg-[#fde8de] px-2 py-0.5 text-[11px] font-semibold tracking-wide text-[#cf4500] uppercase">
+                          {offer.badgeLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    {offer.description ? (
+                      <p className="mt-0.5 text-sm text-[#6b3d26]">
+                        {offer.description}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           {catalog.isLoading ? (
             <div className="flex items-center gap-2 py-8 text-sm text-[#696969]">
               <Loader2 className="size-4 animate-spin" />
@@ -202,35 +277,91 @@ export function BuyCreditsDialog({
           )}
         </div>
 
-        {tab === "credits" ? (
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#d1cdc7] px-5 py-3">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={
-                !catalog.data?.configured ||
-                checkout.isPending ||
-                catalog.isLoading
-              }
-              onClick={() => void onBuy()}
-            >
-              {checkout.isPending ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" />
-                  Redirecting…
-                </>
-              ) : (
-                "Continue to Stripe"
-              )}
-            </Button>
+        <div className="shrink-0 space-y-3 border-t border-[#d1cdc7] px-5 py-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 gap-2">
+              <Input
+                value={couponDraft}
+                onChange={(event) => setCouponDraft(event.target.value)}
+                placeholder="Coupon code"
+                className="h-10 uppercase"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyCoupon();
+                  }
+                }}
+              />
+              <Button type="button" variant="outline" onClick={applyCoupon}>
+                Apply
+              </Button>
+            </div>
+            <div className="min-w-[11rem] text-right text-sm">
+              {preview.isFetching ? (
+                <span className="inline-flex items-center gap-1.5 text-[#696969]">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Pricing…
+                </span>
+              ) : preview.data?.discountMinor ? (
+                <div>
+                  <p className="text-xs text-[#696969] line-through">
+                    {preview.data.originalPriceLabel}
+                  </p>
+                  <p className="font-semibold text-[#141413]">
+                    {preview.data.priceLabel}
+                    {preview.data.discountLabel ? (
+                      <span className="ml-1.5 text-xs font-medium text-[#cf4500]">
+                        {preview.data.discountLabel}
+                      </span>
+                    ) : null}
+                  </p>
+                </div>
+              ) : preview.error ? (
+                <p className="text-xs text-[#8a1f11]">{preview.error.message}</p>
+              ) : preview.data ? (
+                <p className="font-semibold text-[#141413]">
+                  {preview.data.priceLabel}
+                </p>
+              ) : null}
+            </div>
           </div>
-        ) : null}
+
+          {tab === "credits" ? (
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={
+                  !catalog.data?.configured ||
+                  checkout.isPending ||
+                  catalog.isLoading ||
+                  Boolean(preview.error)
+                }
+                onClick={() => void onBuy()}
+              >
+                {checkout.isPending ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    Redirecting…
+                  </>
+                ) : (
+                  "Continue to Stripe"
+                )}
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-[#696969]">
+              Active offers apply automatically on plan checkout. Enter a coupon
+              above to override with a code.
+            </p>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );

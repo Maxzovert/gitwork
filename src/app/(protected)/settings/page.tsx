@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { AiCostDashboard } from "@/components/ai-cost-dashboard";
 import { BuyCreditsDialog } from "@/components/buy-credits-dialog";
 import { DeleteProjectDialog } from "@/components/delete-project-dialog";
+import { PromoSubscriptionCard } from "@/components/promo-subscription-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeSelect } from "@/components/ui/theme-select";
 import { GithubTokenGuide } from "@/components/github-token-guide";
@@ -290,6 +291,20 @@ export default function SettingsPage() {
 
   useEffect(() => {
     const creditsParam = searchParams.get("credits");
+    const promoParam = searchParams.get("promo");
+    if (promoParam === "success") {
+      toast.success("Free Pro month activated — welcome aboard");
+      router.replace("/settings?tab=plan");
+      void utils.settings.getCredits.invalidate();
+      void utils.promo.getMySubscription.invalidate();
+      void utils.promo.getEligibility.invalidate();
+      return;
+    }
+    if (promoParam === "cancelled") {
+      toast.message("Promo checkout cancelled — your spot was not claimed");
+      router.replace("/settings?tab=plan");
+      return;
+    }
     if (creditsParam === "success") {
       const sessionId = searchParams.get("session_id");
       router.replace("/settings?tab=plan");
@@ -693,6 +708,8 @@ export default function SettingsPage() {
                   </div>
                 )}
               </SettingsCard>
+
+              <PromoSubscriptionCard />
 
               <SettingsCard title="AI cost dashboard">
                 {creditsLoading ? (

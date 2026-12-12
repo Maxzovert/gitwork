@@ -3,6 +3,7 @@
 import { getSessionUser } from "@/lib/auth0";
 import { ensureDbUser } from "@/lib/ensure-user";
 import { ensureGithubConnectionToken } from "@/lib/github-auth";
+import { safeReturnTo } from "@/lib/safe-return-to";
 import {
   hasValidMfaOk,
   setMfaPendingCookie,
@@ -16,6 +17,7 @@ export type SyncUserResult = {
 
 export async function completeUserSync(options?: {
   googleLinked?: boolean;
+  returnTo?: string | null;
 }): Promise<SyncUserResult> {
   try {
     const sessionUser = await getSessionUser();
@@ -35,6 +37,8 @@ export async function completeUserSync(options?: {
       };
     }
 
+    const preferred = safeReturnTo(options?.returnTo, "");
+
     const security = await db.user.findUnique({
       where: { id: userId },
       select: { totpEnabled: true, sessionVersion: true },
@@ -43,8 +47,15 @@ export async function completeUserSync(options?: {
       const ok = await hasValidMfaOk(userId, security.sessionVersion);
       if (!ok) {
         await setMfaPendingCookie(userId);
-        return { redirect: "/sign-in/2fa?returnTo=/projects" };
+        const mfaReturn = preferred || "/projects";
+        return {
+          redirect: `/sign-in/2fa?returnTo=${encodeURIComponent(mfaReturn)}`,
+        };
       }
+    }
+
+    if (preferred && preferred !== "/sync-user") {
+      return { redirect: preferred };
     }
 
     const projectCount = await db.userToProject.count({

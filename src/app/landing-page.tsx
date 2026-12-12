@@ -9,6 +9,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GitworkLogo } from "@/components/gitwork-logo";
+import { LandingPromoSection } from "@/components/landing-promo-section";
 import { PlanComparisonTable } from "@/components/plan-comparison-table";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -600,6 +601,8 @@ export default function LandingPage() {
           linked repository.
         </p>
       </section>
+
+      <LandingPromoSection />
 
       {/* New features */}
       <section

@@ -204,10 +204,19 @@ export async function GET(request: NextRequest) {
     // Encrypt at rest — never persist plaintext access tokens.
     await upsertEncryptedGithubToken(db, resolvedUserId, accessToken);
 
-    const redirectPath =
+    let redirectPath =
       oauthState.intent === "connect"
         ? oauthState.returnTo || "/create"
         : "/sync-user";
+    if (
+      oauthState.intent === "login" &&
+      oauthState.returnTo &&
+      oauthState.returnTo !== "/sync-user"
+    ) {
+      const sync = new URL("/sync-user", appBase());
+      sync.searchParams.set("returnTo", oauthState.returnTo);
+      redirectPath = `${sync.pathname}${sync.search}`;
+    }
     const response = NextResponse.redirect(new URL(redirectPath, appBase()));
 
     response.cookies.set(APP_OAUTH_STATE_COOKIE, "", {

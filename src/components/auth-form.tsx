@@ -59,10 +59,10 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
           <span className="font-medium text-[#141413]">{signedInEmail}</span>.
         </p>
         <Link
-          href="/projects"
+          href={returnTo || "/projects"}
           className="flex h-11 items-center justify-center rounded-xl bg-[#141413] text-sm font-medium text-[#f3f0ee] transition hover:bg-[#2a2928]"
         >
-          Go to workspace
+          Continue
         </Link>
         <SignOutButton className="flex h-11 w-full items-center justify-center rounded-xl border border-[#d1cdc7] bg-white text-sm font-medium text-[#141413] transition hover:bg-[#f3f0ee]" />
       </div>
@@ -86,7 +86,7 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
           Continue with Google
         </a>
         <a
-          href="/api/auth/github?intent=login"
+          href={`/api/auth/github?intent=login&returnTo=${encodeURIComponent(returnTo || "/projects")}`}
           className="flex h-11 items-center justify-center gap-2 rounded-xl border border-[#d1cdc7] bg-white text-sm font-medium text-[#141413] transition hover:bg-[#f3f0ee]"
         >
           <GithubIcon />
@@ -166,7 +166,11 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
           <>
             Already have an account?{" "}
             <Link
-              href="/sign-in"
+              href={
+                returnTo && returnTo !== "/sync-user"
+                  ? `/sign-in?redirect_url=${encodeURIComponent(returnTo)}`
+                  : "/sign-in"
+              }
               className="font-medium text-[#141413] underline-offset-2 hover:underline"
             >
               Sign in
@@ -176,7 +180,11 @@ export function AuthForm({ mode, returnTo, signedInEmail, authError }: Props) {
           <>
             New here?{" "}
             <Link
-              href="/sign-up"
+              href={
+                returnTo && returnTo !== "/sync-user"
+                  ? `/sign-up?redirect_url=${encodeURIComponent(returnTo)}`
+                  : "/sign-up"
+              }
               className="font-medium text-[#141413] underline-offset-2 hover:underline"
             >
               Create an account

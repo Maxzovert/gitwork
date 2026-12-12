@@ -7,6 +7,7 @@ import type {
 import { Prisma } from "@prisma/client";
 
 import { applyPlanPurchase, grantCredits } from "@/lib/credits";
+import { recordCouponRedemption } from "@/lib/offers";
 import type { PaymentSnapshot } from "@/lib/payments/types";
 import { getCreditPack, getPlanProduct } from "@/lib/stripe";
 import { db } from "@/server/db";
@@ -51,6 +52,11 @@ export async function createPendingOrder(params: {
   currency: string;
   credits?: number | null;
   planTier?: PlanTier | null;
+  originalAmountMinor?: number | null;
+  discountMinor?: number;
+  offerId?: string | null;
+  couponId?: string | null;
+  couponCode?: string | null;
 }) {
   return db.paymentOrder.create({
     data: {
@@ -59,9 +65,14 @@ export async function createPendingOrder(params: {
       status: "PENDING",
       productId: params.productId,
       amountMinor: params.amountMinor,
+      originalAmountMinor: params.originalAmountMinor ?? params.amountMinor,
+      discountMinor: params.discountMinor ?? 0,
       currency: params.currency.toLowerCase(),
       credits: params.credits ?? null,
       planTier: params.planTier ?? null,
+      offerId: params.offerId ?? null,
+      couponId: params.couponId ?? null,
+      couponCode: params.couponCode ?? null,
       userId: params.userId,
     },
   });
@@ -247,6 +258,14 @@ export async function fulfillPaidOrder(params: {
       });
     }
     return { ok: false, reason: "unknown_type", sessionId };
+  }
+
+  if (order.couponId) {
+    await recordCouponRedemption({
+      couponId: order.couponId,
+      userId: order.userId,
+      orderId: order.id,
+    });
   }
 
   if (order.kind === "PLAN") {

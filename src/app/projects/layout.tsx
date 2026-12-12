@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
 import { GitworkLogo } from "@/components/gitwork-logo";
+import { PromoClaimHost } from "@/components/promo-claim-host";
 import { SignOutButton } from "@/components/sign-out-button";
 import { getSessionUser } from "@/lib/auth0";
 import { ensureDbUser } from "@/lib/ensure-user";
@@ -36,6 +38,9 @@ export default async function ProjectsHubLayout({ children }: Props) {
       <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         {children}
       </main>
+      <Suspense fallback={null}>
+        <PromoClaimHost />
+      </Suspense>
     </div>
   );
 }
