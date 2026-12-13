@@ -34,6 +34,8 @@ export const env = createEnv({
     VOYAGE_API_KEY: z.string().min(1).optional(),
     VOYAGE_EMBED_MODEL: z.string().min(1).optional(),
     VOYAGE_RERANK_MODEL: z.string().min(1).optional(),
+    /** Bearer token for /api/cron/sweep-jobs. */
+    CRON_SECRET: z.string().min(16).optional(),
     /** Resend transactional email (optional in local/dev) */
     RESEND_API_KEY: z.string().min(1).optional(),
     /** Verified sender, e.g. Gitwork <onboarding@resend.dev> or your domain */
@@ -72,6 +74,7 @@ export const env = createEnv({
     VOYAGE_API_KEY: process.env.VOYAGE_API_KEY,
     VOYAGE_EMBED_MODEL: process.env.VOYAGE_EMBED_MODEL,
     VOYAGE_RERANK_MODEL: process.env.VOYAGE_RERANK_MODEL,
+    CRON_SECRET: process.env.CRON_SECRET,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     EMAIL_FROM: process.env.EMAIL_FROM,
   },

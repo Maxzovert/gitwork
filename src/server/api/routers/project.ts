@@ -39,11 +39,15 @@ import {
 import {
   AI_CREDIT_COSTS,
   architectureCostForAccess,
+  ensureCreditPeriod,
+  getUserBilling,
   overviewCostForDepth,
   refundCredits,
   resolveProjectOwnerPlan,
   spendCredits,
 } from "@/lib/credits";
+import { sweepStaleMeetings } from "@/lib/job-sweep";
+import { isAllowedMeetingUrl } from "@/lib/meeting-url";
 import {
   PlanForbiddenError,
   getPlanEntitlements,
@@ -100,6 +104,20 @@ function createInviteToken() {
 
 function inviteExpiresAt(hours = 72) {
   return new Date(Date.now() + hours * 60 * 60 * 1000);
+}
+
+async function assertAiRateLimit(userId: string, action: string, limit: number) {
+  const result = await rateLimit({
+    key: `ai:${action}:${userId}`,
+    limit,
+    windowMs: 10 * 60_000,
+  });
+  if (!result.ok) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many requests. Try again in a few minutes.",
+    });
+  }
 }
 
 export const projectRouter = createTRPCRouter({
@@ -368,11 +386,8 @@ export const projectRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await requireProjectOwner(ctx.db, input.projectId, ctx.user.userId!);
 
-      const ownerUser = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const seats = getPlanEntitlements(ownerUser?.plan).seats;
+      const billing = await getUserBilling(ctx.user.userId!);
+      const seats = billing.entitlements.seats;
       if (seats <= 1) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -410,11 +425,8 @@ export const projectRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await requireProjectOwner(ctx.db, input.projectId, ctx.user.userId!);
 
-      const ownerUser = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const seats = getPlanEntitlements(ownerUser?.plan).seats;
+      const billing = await getUserBilling(ctx.user.userId!);
+      const seats = billing.entitlements.seats;
       if (seats <= 1) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -564,11 +576,11 @@ export const projectRouter = createTRPCRouter({
           select: { userId: true },
         });
         if (owner) {
+          await ensureCreditPeriod(owner.userId);
           const ownerUser = await tx.user.findUnique({
             where: { id: owner.userId },
-            select: { plan: true, creditPeriodEndsAt: true },
+            select: { plan: true },
           });
-          // Expiry is enforced via ensureCreditPeriod elsewhere; seats use stored plan.
           const seats = getPlanEntitlements(ownerUser?.plan).seats;
           const memberCount = await tx.userToProject.count({
             where: { projectId: invite.projectId },
@@ -764,11 +776,8 @@ export const projectRouter = createTRPCRouter({
         ctx.user.userId!,
       );
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const entitlements = getPlanEntitlements(actor?.plan);
+      const billing = await getUserBilling(ctx.user.userId!);
+      const entitlements = billing.entitlements;
       if (!planAllows(entitlements.prDigest)) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -824,11 +833,8 @@ export const projectRouter = createTRPCRouter({
         ctx.user.userId!,
       );
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      if (!planAllows(getPlanEntitlements(actor?.plan).prDigest)) {
+      const billing = await getUserBilling(ctx.user.userId!);
+      if (!planAllows(billing.entitlements.prDigest)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: new PlanForbiddenError("PR digests", "Pro").message,
@@ -1015,12 +1021,10 @@ export const projectRouter = createTRPCRouter({
       );
       const project = membership.project;
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const depth = reviewDepthForPlan(actor?.plan);
-      const retrievalLevel = retrievalLevelForPlan(actor?.plan);
+      await assertAiRateLimit(ctx.user.userId!, "pr-review", 10);
+      const billing = await getUserBilling(ctx.user.userId!);
+      const depth = reviewDepthForPlan(billing.plan);
+      const retrievalLevel = retrievalLevelForPlan(billing.plan);
       const cost = prReviewCost(depth);
 
       const githubToken = await resolveProjectGithubToken(input.projectId);
@@ -1201,11 +1205,8 @@ export const projectRouter = createTRPCRouter({
       );
       const project = membership.project;
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const entitlements = getPlanEntitlements(actor?.plan);
+      const billing = await getUserBilling(ctx.user.userId!);
+      const entitlements = billing.entitlements;
 
       const rawOverview = (project.overview as (ProjectOverviewJson & {
         fileReferences?: Array<{
@@ -1273,11 +1274,9 @@ export const projectRouter = createTRPCRouter({
         });
       }
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const entitlements = getPlanEntitlements(actor?.plan);
+      await assertAiRateLimit(ctx.user.userId!, "overview", 8);
+      const billing = await getUserBilling(ctx.user.userId!);
+      const entitlements = billing.entitlements;
       const overviewCost = overviewCostForDepth(entitlements.overview);
 
       await spendCredits({
@@ -1389,11 +1388,8 @@ export const projectRouter = createTRPCRouter({
         ctx.user.userId!,
       );
       const project = membership.project;
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const entitlements = getPlanEntitlements(actor?.plan);
+      const billing = await getUserBilling(ctx.user.userId!);
+      const entitlements = billing.entitlements;
       const allowed = planAllows(entitlements.architecture);
 
       return {
@@ -1442,11 +1438,9 @@ export const projectRouter = createTRPCRouter({
       const branch =
         project.activeBranch ?? project.defaultBranch ?? "HEAD";
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      const entitlements = getPlanEntitlements(actor?.plan);
+      await assertAiRateLimit(ctx.user.userId!, "architecture", 6);
+      const billing = await getUserBilling(ctx.user.userId!);
+      const entitlements = billing.entitlements;
       if (!planAllows(entitlements.architecture)) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -1619,6 +1613,7 @@ export const projectRouter = createTRPCRouter({
         input.projectId,
         ctx.user.userId!,
       );
+      await assertAiRateLimit(ctx.user.userId!, "index", 6);
       const githubToken = await requireUserGithubToken(ctx.user.userId!);
 
       return await startIndexingJob({
@@ -1774,14 +1769,18 @@ export const projectRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      if (!planAllows(getPlanEntitlements(actor?.plan).meetings)) {
+      const billing = await getUserBilling(ctx.user.userId!);
+      if (!planAllows(billing.entitlements.meetings)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: new PlanForbiddenError("Meetings", "Pro").message,
+        });
+      }
+
+      if (!isAllowedMeetingUrl(input.meetingUrl)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Meeting recordings must be uploaded through Gitwork.",
         });
       }
 
@@ -1801,6 +1800,9 @@ export const projectRouter = createTRPCRouter({
     .input(z.object({ projectId: z.string() }))
     .query(async ({ ctx, input }) => {
       await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
+      await sweepStaleMeetings().catch((error) =>
+        console.error("meeting sweep failed", error),
+      );
 
       return await ctx.db.meeting.findMany({
         where: {
@@ -1824,6 +1826,9 @@ export const projectRouter = createTRPCRouter({
   getMeetingById: protectedProcedure
     .input(z.object({ meetingId: z.string() }))
     .query(async ({ ctx, input }) => {
+      await sweepStaleMeetings().catch((error) =>
+        console.error("meeting sweep failed", error),
+      );
       const meeting = await ctx.db.meeting.findFirst({
         where: {
           id: input.meetingId,
@@ -1874,11 +1879,8 @@ export const projectRouter = createTRPCRouter({
       );
       const project = membership.project;
 
-      const actor = await ctx.db.user.findUnique({
-        where: { id: ctx.user.userId! },
-        select: { plan: true },
-      });
-      if (!planAllows(getPlanEntitlements(actor?.plan).architecture)) {
+      const billing = await getUserBilling(ctx.user.userId!);
+      if (!planAllows(billing.entitlements.architecture)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: new PlanForbiddenError(

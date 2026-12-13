@@ -12,6 +12,7 @@ import {
   fetchGithubProfile,
 } from "@/lib/github-oauth";
 import { upsertEncryptedGithubToken } from "@/lib/github-oauth-token";
+import { setMfaPendingOnResponse } from "@/lib/security-session";
 import { isPasswordOnlyAccount } from "@/lib/password";
 import { consumeOauthState } from "@/lib/oauth-state-store";
 import { db } from "@/server/db";
@@ -227,8 +228,19 @@ export async function GET(request: NextRequest) {
     if (oauthState.intent === "login") {
       const sessionUser = await db.user.findUnique({
         where: { id: resolvedUserId },
-        select: { sessionVersion: true },
+        select: { sessionVersion: true, totpEnabled: true },
       });
+      if (sessionUser?.totpEnabled) {
+        const mfaUrl = new URL("/sign-in/2fa", appBase());
+        mfaUrl.searchParams.set("returnTo", redirectPath);
+        const mfaResponse = NextResponse.redirect(mfaUrl);
+        await setMfaPendingOnResponse(mfaResponse, resolvedUserId);
+        mfaResponse.cookies.set(APP_OAUTH_STATE_COOKIE, "", {
+          ...appSessionCookieOptions(0),
+          maxAge: 0,
+        });
+        return mfaResponse;
+      }
       await setAppSessionCookie(response, {
         userId: resolvedUserId,
         email: profile.email,

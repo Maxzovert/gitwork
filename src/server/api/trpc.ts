@@ -12,6 +12,7 @@ import { ZodError } from "zod";
 
 import { db } from "@/server/db";
 import { getSessionUser } from "@/lib/auth0";
+import { MfaRequiredError, assertMfaSatisfied } from "@/lib/security-session";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 
 /**
@@ -93,8 +94,9 @@ const isAuthenticated = t.middleware(async ({ next, ctx }) => {
 
   try {
     await assertUserNotBanned(sessionUser.userId);
+    await assertMfaSatisfied(sessionUser.userId);
   } catch (error) {
-    if (error instanceof AccountBannedError) {
+    if (error instanceof AccountBannedError || error instanceof MfaRequiredError) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: error.message,

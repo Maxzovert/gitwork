@@ -7,7 +7,7 @@ import {
   formatMoney,
   planAmountMinor,
 } from "@/lib/billing-currency";
-import { applyPlanPurchase } from "@/lib/credits";
+import { applyPlanPurchase, ensureCreditPeriod } from "@/lib/credits";
 import { appBaseUrl, getStripe, isStripeConfigured } from "@/lib/stripe";
 import { db } from "@/server/db";
 
@@ -95,6 +95,7 @@ export function monthlyProPrice(currency: BillingCurrency) {
 }
 
 export async function getPromoEligibility(userId: string) {
+  await ensureCreditPeriod(userId);
   const [campaign, user, claim] = await Promise.all([
     ensurePromoCampaign(),
     db.user.findUniqueOrThrow({
@@ -170,6 +171,7 @@ export async function reservePromoClaim(userId: string) {
   if (!isStripeConfigured()) {
     throw new Error("Stripe is not configured.");
   }
+  await ensureCreditPeriod(userId);
 
   return db.$transaction(
     async (tx) => {
@@ -427,16 +429,18 @@ export async function activatePromoFromCheckout(params: {
 
     return { ok: true as const, already: false as const, claim: updated, campaign };
   }).then(async (result) => {
-    if (!result.ok || result.already) return result;
+    if (!result.ok) return result;
 
+    const campaign = result.already ? result.claim.campaign : result.campaign;
+    const tier = campaign?.planTier;
+    const plan = tier === "PRO" ? "PRO" : "BASIC";
     await applyPlanPurchase({
       userId: result.claim.userId,
-      plan: (result.campaign?.planTier ?? "BASIC") as Exclude<PlanTier, "FREE">,
+      plan,
       referenceId: `promo:${result.claim.id}`,
     });
 
-    // Align period end with Stripe trial end.
-    if (result.claim.trialEndsAt) {
+    if (!result.already && result.claim.trialEndsAt) {
       await db.user.update({
         where: { id: result.claim.userId },
         data: { creditPeriodEndsAt: result.claim.trialEndsAt },
@@ -476,6 +480,7 @@ export async function syncPromoSubscription(params: {
 }) {
   const claim = await db.promoClaim.findUnique({
     where: { stripeSubscriptionId: params.subscriptionId },
+    include: { campaign: true },
   });
   if (!claim) return null;
 
@@ -512,7 +517,7 @@ export async function syncPromoSubscription(params: {
   if (nextStatus === "ACTIVE_PAID" && claim.status !== "ACTIVE_PAID") {
     await applyPlanPurchase({
       userId: claim.userId,
-      plan: "BASIC",
+      plan: claim.campaign.planTier === "PRO" ? "PRO" : "BASIC",
       referenceId: `promo-renew:${claim.id}:${params.currentPeriodEnd?.toISOString() ?? Date.now()}`,
     });
   }

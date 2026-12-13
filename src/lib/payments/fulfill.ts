@@ -93,6 +93,59 @@ function amountsMatch(orderAmount: number, paidAmount: number | null) {
   return orderAmount === paidAmount;
 }
 
+/** Grant the plan or credits for an order. Safe to call again: both grants key off referenceId. */
+async function applyOrderGrant(
+  order: {
+    kind: PaymentOrderKind;
+    planTier: PlanTier | null;
+    productId: string;
+    userId: string;
+    credits: number | null;
+  },
+  sessionId: string,
+): Promise<FulfillResult> {
+  if (order.kind === "PLAN") {
+    const plan =
+      order.planTier === "PRO" || order.planTier === "BASIC"
+        ? order.planTier
+        : null;
+    if (!plan) {
+      return { ok: false, reason: "unknown_type", sessionId };
+    }
+    const product = getPlanProduct(order.productId);
+    await applyPlanPurchase({
+      userId: order.userId,
+      plan,
+      referenceId: sessionId,
+      days: product?.days,
+      creditPeriods: product?.creditPeriods,
+    });
+    return { ok: true, kind: "plan", userId: order.userId, plan, sessionId };
+  }
+
+  const credits = order.credits ?? 0;
+  if (credits <= 0) {
+    return { ok: false, reason: "invalid_credits", sessionId };
+  }
+
+  const result = await grantCredits({
+    userId: order.userId,
+    amount: credits,
+    referenceId: sessionId,
+    reason: "GRANT",
+  });
+
+  return {
+    ok: true,
+    kind: "credits",
+    userId: order.userId,
+    credits,
+    granted: result.granted,
+    balance: result.balance,
+    sessionId,
+  };
+}
+
 /**
  * Claim + fulfill a local order after provider confirms payment.
  * Unique (provider, externalId) makes concurrent confirms safe.
@@ -206,31 +259,9 @@ export async function fulfillPaidOrder(params: {
   }
 
   if (order.status === "FULFILLED") {
-    if (order.kind === "PLAN" && order.planTier && order.planTier !== "FREE") {
-      return {
-        ok: true,
-        kind: "plan",
-        userId: order.userId,
-        plan: order.planTier,
-        sessionId,
-        alreadyFulfilled: true,
-      };
-    }
-    const balance = await grantCredits({
-      userId: order.userId,
-      amount: 0,
-      referenceId: sessionId,
-    });
-    return {
-      ok: true,
-      kind: "credits",
-      userId: order.userId,
-      credits: order.credits ?? 0,
-      granted: 0,
-      balance: balance.balance,
-      sessionId,
-      alreadyFulfilled: true,
-    };
+    const granted = await applyOrderGrant(order, sessionId);
+    if (!granted.ok) return granted;
+    return { ...granted, alreadyFulfilled: true };
   }
 
   // Claim fulfillment atomically.
@@ -268,46 +299,7 @@ export async function fulfillPaidOrder(params: {
     });
   }
 
-  if (order.kind === "PLAN") {
-    const plan =
-      order.planTier === "PRO" || order.planTier === "BASIC"
-        ? order.planTier
-        : null;
-    if (!plan) {
-      return { ok: false, reason: "unknown_type", sessionId };
-    }
-    const product = getPlanProduct(order.productId);
-    await applyPlanPurchase({
-      userId: order.userId,
-      plan,
-      referenceId: sessionId,
-      days: product?.days,
-      creditPeriods: product?.creditPeriods,
-    });
-    return { ok: true, kind: "plan", userId: order.userId, plan, sessionId };
-  }
-
-  const credits = order.credits ?? 0;
-  if (credits <= 0) {
-    return { ok: false, reason: "invalid_credits", sessionId };
-  }
-
-  const result = await grantCredits({
-    userId: order.userId,
-    amount: credits,
-    referenceId: sessionId,
-    reason: "GRANT",
-  });
-
-  return {
-    ok: true,
-    kind: "credits",
-    userId: order.userId,
-    credits,
-    granted: result.granted,
-    balance: result.balance,
-    sessionId,
-  };
+  return applyOrderGrant(order, sessionId);
 }
 
 export async function fulfillByExternalId(params: {

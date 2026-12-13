@@ -1,11 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { reissueAppSessionCookie } from "@/lib/app-session";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import { cacheSessionVersion } from "@/lib/session-cache";
 import {
   clearMfaOkCookie,
   setMfaOkCookie,
 } from "@/lib/security-session";
+import { bumpSessionVersion } from "@/lib/user-access";
 import {
   consumeBackupCode,
   createBackupCodes,
@@ -116,6 +119,8 @@ export const securityRouter = createTRPCRouter({
         where: { id: userId },
         data: { passwordHash },
       });
+      const sessionVersion = await bumpSessionVersion(userId);
+      await reissueAppSessionCookie(sessionVersion);
 
       return {
         ok: true as const,
@@ -297,7 +302,7 @@ export const securityRouter = createTRPCRouter({
         });
       }
 
-      await ctx.db.user.update({
+      const updated = await ctx.db.user.update({
         where: { id: userId },
         data: {
           totpEnabled: false,
@@ -306,8 +311,11 @@ export const securityRouter = createTRPCRouter({
           totpBackupCodes: [],
           sessionVersion: { increment: 1 },
         },
+        select: { sessionVersion: true },
       });
+      await cacheSessionVersion(userId, updated.sessionVersion);
       await clearMfaOkCookie();
+      await reissueAppSessionCookie(updated.sessionVersion);
 
       return { ok: true as const };
     }),
