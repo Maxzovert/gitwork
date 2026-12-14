@@ -8,6 +8,7 @@ import {
   GitBranch,
   Layers,
   RefreshCw,
+  Square,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -63,6 +64,14 @@ export default function IndexingPanel({ className }: { className?: string }) {
   const startIndexing = api.project.startIndexing.useMutation({
     onSuccess: () => {
       toast.success("Indexing started — progress will update below");
+      void indexingStatus.refetch();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const cancelIndexing = api.project.cancelIndexing.useMutation({
+    onSuccess: () => {
+      toast.success("Indexing stopped. Credits for this run were refunded.");
       void indexingStatus.refetch();
     },
     onError: (err) => toast.error(err.message),
@@ -186,6 +195,28 @@ export default function IndexingPanel({ className }: { className?: string }) {
             />
             {startIndexing.isPending ? "Re-indexing…" : "Re-index repo"}
           </Button>
+          {jobRunning ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="border-signal text-signal h-11 rounded-xl px-4 font-semibold"
+              disabled={
+                membership.data?.role !== "OWNER" || cancelIndexing.isPending
+              }
+              onClick={() => {
+                if (!project?.id) return;
+                cancelIndexing.mutate({ projectId: project.id });
+              }}
+            >
+              <Square
+                className={cn(
+                  "size-3.5 fill-current",
+                  cancelIndexing.isPending && "animate-pulse",
+                )}
+              />
+              {cancelIndexing.isPending ? "Stopping…" : "Stop indexing"}
+            </Button>
+          ) : null}
         </div>
       </div>
 

@@ -13,6 +13,7 @@ import {
   countEmbeddingsForBranch,
   getLatestIndexingJob,
   listGithubBranches,
+  cancelIndexingJob,
   startIndexingJob,
   startIndexingJobIfIdle,
 } from "@/lib/github-loader";
@@ -46,7 +47,7 @@ import {
   resolveProjectOwnerPlan,
   spendCredits,
 } from "@/lib/credits";
-import { sweepStaleMeetings } from "@/lib/job-sweep";
+import { sweepStaleIndexingJobs, sweepStaleMeetings } from "@/lib/job-sweep";
 import { isAllowedMeetingUrl } from "@/lib/meeting-url";
 import {
   PlanForbiddenError,
@@ -280,6 +281,7 @@ export const projectRouter = createTRPCRouter({
     .input(z.object({ projectId: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
       await requireProjectMember(ctx.db, input.projectId, ctx.user.userId!);
+      await sweepStaleIndexingJobs(input.projectId);
 
       const [project, job] = await Promise.all([
         ctx.db.project.findUnique({
@@ -1623,6 +1625,20 @@ export const projectRouter = createTRPCRouter({
         githubToken,
         triggeredByUserId: ctx.user.userId!,
       });
+    }),
+
+  cancelIndexing: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      await requireProjectOwner(ctx.db, input.projectId, ctx.user.userId!);
+      const jobId = await cancelIndexingJob(input.projectId);
+      if (!jobId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "No indexing job is running.",
+        });
+      }
+      return { jobId };
     }),
 
   setupCommitWebhook: protectedProcedure

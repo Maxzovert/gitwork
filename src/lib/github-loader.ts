@@ -646,6 +646,7 @@ export async function runIndexingJob(
     const provider = await ensureProjectEmbeddingProvider(projectId);
 
     for (let index = 0; index < filesToIndex.length; index++) {
+      if (!(await indexingJobIsOpen(jobId))) return;
       const doc = filesToIndex[index]!;
       const filename = String(doc.metadata.source ?? "unknown");
       const sourcecode = String(doc.pageContent ?? "");
@@ -668,16 +669,19 @@ export async function runIndexingJob(
       }
 
       processedFiles++;
-      await updateJobProgress(jobId, {
+      const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
         modifiedFiles,
       });
+      if (!stillOpen) return;
 
       if (index < filesToIndex.length - 1) {
         await pauseBetweenIndexFiles(projectId);
       }
     }
+
+    if (!(await indexingJobIsOpen(jobId))) return;
 
     const removedFiles = existingRows
       .filter((row) => !selectedFilenames.has(row.filename))
@@ -881,6 +885,7 @@ export async function runIncrementalIndexingJob(
     const provider = await ensureProjectEmbeddingProvider(projectId);
 
     for (let index = 0; index < pathsToFetch.length; index++) {
+      if (!(await indexingJobIsOpen(jobId))) return;
       const filename = pathsToFetch[index]!;
       const file = contents.get(filename);
       if (!file) {
@@ -909,17 +914,20 @@ export async function runIncrementalIndexingJob(
       }
 
       processedFiles++;
-      await updateJobProgress(jobId, {
+      const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
         addedFiles,
         modifiedFiles,
       });
+      if (!stillOpen) return;
 
       if (index < pathsToFetch.length - 1) {
         await pauseBetweenIndexFiles(projectId);
       }
     }
+
+    if (!(await indexingJobIsOpen(jobId))) return;
 
     await finalizeBranchIndex({
       projectId,
@@ -1102,6 +1110,39 @@ async function claimIndexingJob(params: {
   }
 
   return { job, created: true as const };
+}
+
+/** Stop the running index. The worker exits on its next file, and the charge is refunded once. */
+export async function cancelIndexingJob(projectId: string) {
+  const job = await db.indexingJob.findFirst({
+    where: {
+      projectId,
+      status: { in: ["QUEUED", "PROCESSING"] },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, projectId: true },
+  });
+  if (!job) return null;
+
+  const updated = await db.indexingJob.updateMany({
+    where: { id: job.id, status: { in: ["QUEUED", "PROCESSING"] } },
+    data: {
+      status: "FAILED",
+      finishedAt: new Date(),
+      errorMessage: "Indexing was stopped.",
+    },
+  });
+  if (updated.count === 0) return null;
+
+  await refundIndexChargeOnce(job.id, job.projectId).catch((error) => {
+    console.error(`Failed to refund stopped indexing job ${job.id}:`, error);
+  });
+  void notifyIndexingJobFinished({
+    jobId: job.id,
+    projectId: job.projectId,
+    status: "FAILED",
+  });
+  return job.id;
 }
 
 export async function startIndexingJob(

@@ -203,7 +203,7 @@ export function LandingCubesSection() {
           One workspace
         </p>
         <h2 className="font-display mt-5 text-[32px] leading-[1.35] tracking-[-0.02em] text-balance text-[#141413] sm:text-[44px]">
-          Your work already lives in{" "}
+          Same workspace as{" "}
           {brands.map(({ name, Mark }, index) => {
             const last = index === brands.length - 1;
             const beforeLast = index === brands.length - 2;
@@ -223,7 +223,7 @@ export function LandingCubesSection() {
           data-cubes-sub
           className="mx-auto mt-6 max-w-xl text-base leading-[1.5] font-[450] text-[#696969]"
         >
-          Repos, answers, and calls stay in one workspace.
+          The repo and the meeting stay beside the answers you save.
         </p>
       </div>
     </section>

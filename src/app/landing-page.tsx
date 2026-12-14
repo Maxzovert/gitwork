@@ -7,7 +7,8 @@ import { ArrowRight, Menu, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { HeroVideoDialog } from "@/components/ui/hero-video-dialog";
 import { GitworkLogo } from "@/components/gitwork-logo";
 import { LandingCubesSection } from "@/components/landing-cubes-section";
 import { LandingPromoSection } from "@/components/landing-promo-section";
@@ -195,20 +196,7 @@ function InkButton({
 
 export default function LandingPage() {
   const root = useRef<HTMLDivElement>(null);
-  const heroVideoRef = useRef<HTMLVideoElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-
-  useEffect(() => {
-    const video = heroVideoRef.current;
-    if (!video) return;
-    video.muted = true;
-    const play = video.play();
-    if (play && typeof play.catch === "function") {
-      play.catch(() => {
-        // Autoplay can be blocked; muted + playsInline usually works.
-      });
-    }
-  }, []);
 
   useGSAP(
     () => {
@@ -529,22 +517,12 @@ export default function LandingPage() {
             aria-hidden
             className="pointer-events-none absolute -inset-6 -z-10 rounded-[48px] bg-[radial-gradient(ellipse_at_center,rgba(207,69,0,0.14),transparent_70%)] sm:-inset-10"
           />
-          <div
-            className="shadow-lift relative overflow-hidden rounded-[28px] bg-[#141413] ring-1 ring-black/10 sm:rounded-[36px]"
-            style={{ height: "min(62vh, 560px)" }}
-          >
-            <video
-              ref={heroVideoRef}
-              className="h-full w-full object-cover"
-              src={HERO_DEMO_VIDEO}
-              autoPlay
-              muted
-              loop
-              playsInline
-              preload="auto"
-              aria-label="Gitwork product demo"
-            />
-          </div>
+          <HeroVideoDialog
+            animationStyle="from-center"
+            videoSrc={HERO_DEMO_VIDEO}
+            thumbnailSrc={HERO_DEMO_VIDEO}
+            thumbnailAlt="Gitwork product demo"
+          />
         </div>
       </section>
 
