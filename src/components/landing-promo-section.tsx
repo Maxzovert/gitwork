@@ -1,6 +1,9 @@
 "use client";
 
+import { useGSAP } from "@gsap/react";
+import gsap from "gsap";
 import Link from "next/link";
+import { useRef } from "react";
 import {
   ArrowRight,
   Award,
@@ -10,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { prefersReducedMotion } from "@/components/landing/use-landing-motion";
 import { PromoCountdown } from "@/components/promo-countdown";
 import { api } from "@/trpc/react";
 import { cn } from "@/lib/utils";
@@ -57,8 +61,25 @@ export function LandingPromoSection({ className }: { className?: string }) {
   });
 
   const data = status.data;
+  const sectionRef = useRef<HTMLElement>(null);
+  const visible = Boolean(data?.showLanding) && !status.isError;
+
+  useGSAP(
+    () => {
+      const el = sectionRef.current;
+      if (!el || prefersReducedMotion()) return;
+      gsap.from(el, {
+        y: 24,
+        opacity: 0,
+        duration: 0.8,
+        ease: "power3.out",
+      });
+    },
+    { dependencies: [visible] },
+  );
+
   // Hide only when the campaign is intentionally closed; keep trying while loading.
-  if (status.isError || !data?.showLanding) return null;
+  if (!visible || !data) return null;
 
   const remainingPct = Math.min(
     100,
@@ -69,6 +90,7 @@ export function LandingPromoSection({ className }: { className?: string }) {
 
   return (
     <section
+      ref={sectionRef}
       id="promo"
       className={cn(
         "relative mx-auto max-w-[1280px] overflow-hidden px-6 py-8 sm:px-10 lg:px-12",

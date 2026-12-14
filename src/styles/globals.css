@@ -163,4 +163,32 @@
   .shadow-lift {
     box-shadow: rgba(0, 0, 0, 0.08) 0px 24px 48px 0px;
   }
+  .powered-by-track {
+    animation: powered-by-marquee 32s linear infinite;
+  }
+}
+
+@keyframes powered-by-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .powered-by-track {
+    animation: none;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1.5rem 2.5rem;
+  }
+  .powered-by-copy {
+    display: contents;
+  }
+  .powered-by-copy[data-copy="1"] {
+    display: none;
+  }
 }

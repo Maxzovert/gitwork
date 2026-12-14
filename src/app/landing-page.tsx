@@ -9,7 +9,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GitworkLogo } from "@/components/gitwork-logo";
+import { LandingCubesSection } from "@/components/landing-cubes-section";
 import { LandingPromoSection } from "@/components/landing-promo-section";
+import { PoweredByStrip } from "@/components/powered-by-strip";
+import {
+  onceReveal,
+  prefersReducedMotion,
+} from "@/components/landing/use-landing-motion";
 import { PlanComparisonTable } from "@/components/plan-comparison-table";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -20,7 +26,7 @@ const LandingGlobe = dynamic(() => import("@/components/landing-globe"), {
 
 const HERO_DEMO_VIDEO = "/landing/final-saas.mp4";
 
-/** Outer-gutter placements only (2xl+). Sparse — one accent per side max. */
+/** Outer-gutter placements only (2xl+). Sparse, one accent per side max. */
 function LandingFloat({
   src,
   kind,
@@ -93,87 +99,34 @@ const services = [
   },
 ];
 
-const storyCards = [
-  {
-    id: "ask",
-    chip: "Q&A",
-    title: "Ask like you would ask a teammate",
-    body: "Plain-language questions stream answers with the source files Gitwork used — so you can open the path yourself.",
-    href: "/sign-up",
-  },
-  {
-    id: "meet",
-    chip: "Meetings",
-    title: "Upload audio. Walk away with issues.",
-    body: "Drop a recording and get headlines, timestamps, and short summaries next to the project that owns them.",
-    href: "/sign-up",
-  },
-  {
-    id: "history",
-    chip: "Commits",
-    title: "Catch up without reading every diff",
-    body: "Recent commits arrive with an AI summary. Jump to GitHub for the raw change — stay here for the story.",
-    href: "/sign-up",
-  },
-];
-
-const newFeatures = [
+const capabilities = [
   {
     id: "overview",
-    chip: "New",
+    chip: "Overview",
     title: "A beginner map for every repository",
-    body: "Generate a plain-language overview of what the project does, how to run it, how its folders fit together, and which files to open first.",
+    body: "See what the project does, how to run it, and which files to open first.",
     href: "/sign-up",
   },
   {
     id: "releases",
-    chip: "New",
+    chip: "Releases",
     title: "Draft release notes from Git tags",
-    body: "Compare a base tag with a tag or active branch, turn the commits into an editable changelog, and create a draft GitHub Release.",
-    href: "/sign-up",
-  },
-  {
-    id: "settings",
-    chip: "New",
-    title: "Encrypted tokens and preferences",
-    body: "Manage notification preferences and store API tokens encrypted with AES-256-GCM, including a GitHub PAT fallback when OAuth is unavailable.",
-    href: "/sign-up",
-  },
-  {
-    id: "branches",
-    chip: "Workspace",
-    title: "Ask and index the branch you need",
-    body: "Switch the active branch from the Q&A workspace. Gitwork keeps embeddings branch-aware and starts indexing when that branch needs context.",
+    body: "Turn the commits between two tags into an editable changelog and a draft GitHub Release.",
     href: "/sign-up",
   },
   {
     id: "digests",
     chip: "Reviews",
     title: "PR digests with risk callouts",
-    body: "Generate a live summary of open pull requests, weekly changes, and high-risk review areas without opening every tab in GitHub.",
+    body: "A live summary of open pull requests and the changes that need a closer look.",
     href: "/sign-up",
   },
   {
     id: "team",
     chip: "Teams",
     title: "Invite your team into one workspace",
-    body: "Share project access with invite links so collaborators can use the same code Q&A, meeting history, and repository context.",
+    body: "Share the same code Q&A, meeting history, and repository context.",
     href: "/sign-up",
-  },
-];
-
-const audience = [
-  {
-    t: "Founders shipping alone",
-    b: "Keep your own history readable. Ask the repo when you forget where something landed last month.",
-  },
-  {
-    t: "Engineers joining a codebase",
-    b: "Ramp faster with grounded Q&A and commit summaries instead of pinging people for every file path.",
-  },
-  {
-    t: "Leads running reviews and calls",
-    b: "Turn spoken decisions into structured issues and keep them next to the project they affect.",
   },
 ];
 
@@ -244,7 +197,6 @@ export default function LandingPage() {
   const root = useRef<HTMLDivElement>(null);
   const heroVideoRef = useRef<HTMLVideoElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [activeStory, setActiveStory] = useState(0);
 
   useEffect(() => {
     const video = heroVideoRef.current;
@@ -260,32 +212,40 @@ export default function LandingPage() {
 
   useGSAP(
     () => {
-      const reduce = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      if (reduce) return;
+      if (prefersReducedMotion()) return;
 
-      gsap.set("[data-hero-el]", { opacity: 0, y: 36 });
-      gsap.set("[data-nav]", { opacity: 0, y: -20 });
+      const nav = root.current?.querySelector<HTMLElement>("[data-nav]");
+
+      gsap.set("[data-hero-line]", { yPercent: 110 });
+      gsap.set("[data-nav]", { opacity: 0, y: -16 });
+      gsap.set("[data-hero-kicker]", { opacity: 0, y: 12 });
+      gsap.set("[data-hero-copy]", { opacity: 0, y: 20 });
       gsap.set("[data-landing-float]", { opacity: 0, scale: 0.92 });
 
       gsap
-        .timeline({ defaults: { ease: "power3.out" } })
-        .to("[data-nav]", { opacity: 1, y: 0, duration: 0.8 })
+        .timeline({ defaults: { ease: "expo.out" } })
+        .to("[data-nav]", { opacity: 1, y: 0, duration: 0.7 })
+        .to("[data-hero-kicker]", { opacity: 1, y: 0, duration: 0.6 }, "-=0.4")
         .to(
-          "[data-hero-el]",
-          { opacity: 1, y: 0, duration: 0.9, stagger: 0.12 },
+          "[data-hero-line]",
+          { yPercent: 0, duration: 0.9, stagger: 0.08 },
           "-=0.35",
+        )
+        .to(
+          "[data-hero-copy]",
+          { opacity: 1, y: 0, duration: 0.75, stagger: 0.08, ease: "power3.out" },
+          "-=0.6",
         )
         .to(
           "[data-landing-float]",
           {
             opacity: 1,
             scale: 1,
-            duration: 0.75,
+            duration: 0.7,
             stagger: 0.05,
+            ease: "power3.out",
           },
-          "-=0.55",
+          "-=0.8",
         );
 
       gsap.utils
@@ -303,41 +263,29 @@ export default function LandingPage() {
           });
         });
 
-      /* Reveal sections — play on enter, reverse on leave (both directions) */
-      const reveal = (
-        targets: gsap.TweenTarget,
-        from: gsap.TweenVars,
-        trigger: Element | string,
-        opts: {
-          start?: string;
-          stagger?: number | gsap.StaggerVars;
-          duration?: number;
-          to?: gsap.TweenVars;
-        } = {},
-      ) => {
-        gsap.fromTo(targets, from, {
-          y: 0,
-          opacity: 1,
-          scale: 1,
-          ...opts.to,
-          duration: opts.duration ?? 0.75,
-          ease: "power2.out",
-          stagger: opts.stagger,
-          immediateRender: true,
-          scrollTrigger: {
-            trigger,
-            start: opts.start ?? "top 82%",
-            end: "bottom top",
-            toggleActions: "play reverse play reverse",
-          },
-        });
-      };
+      if (nav) {
+        const styles = getComputedStyle(nav);
+        const restTop = Number.parseFloat(styles.paddingTop) || 12;
+        const restBottom = Number.parseFloat(styles.paddingBottom) || 12;
+        const restShadow = styles.boxShadow;
+        const tighten = (active: boolean) => {
+          gsap.to(nav, {
+            paddingTop: active ? Math.max(8, restTop - 6) : restTop,
+            paddingBottom: active ? Math.max(8, restBottom - 6) : restBottom,
+            boxShadow: active
+              ? "rgba(0, 0, 0, 0.08) 0px 10px 32px"
+              : restShadow,
+            duration: 0.35,
+            ease: "power2.out",
+          });
+        };
 
-      gsap.utils.toArray<HTMLElement>("[data-reveal-section]").forEach((s) => {
-        reveal(s.querySelectorAll("[data-reveal]"), { y: 48, opacity: 0 }, s, {
-          stagger: 0.1,
+        ScrollTrigger.create({
+          start: 80,
+          end: "max",
+          onToggle: (self) => tighten(self.isActive),
         });
-      });
+      }
 
       const orbitPaths =
         gsap.utils.toArray<SVGPathElement>("[data-orbit-path]");
@@ -349,55 +297,80 @@ export default function LandingPage() {
         });
       });
 
-      /* Orbit draw — scrub so it undraws when scrolling back */
-      gsap.fromTo(
-        orbitPaths,
-        {
-          strokeDashoffset: (_i, el) => (el as SVGPathElement).getTotalLength(),
-        },
-        {
-          strokeDashoffset: 0,
-          ease: "none",
-          stagger: 0.08,
-          scrollTrigger: {
-            trigger: "[data-constellation]",
-            start: "top 70%",
-            end: "center 40%",
-            scrub: 1.2,
+      if (orbitPaths.length > 0) {
+        gsap.fromTo(
+          orbitPaths,
+          {
+            strokeDashoffset: (_i, el) =>
+              (el as SVGPathElement).getTotalLength(),
           },
-        },
-      );
+          {
+            strokeDashoffset: 0,
+            ease: "none",
+            stagger: 0.08,
+            scrollTrigger: {
+              trigger: "[data-constellation]",
+              start: "top 70%",
+              end: "center 40%",
+              scrub: 1.2,
+            },
+          },
+        );
+      }
 
-      reveal(
-        "[data-portrait]",
-        { scale: 0.84, opacity: 0, y: 48 },
-        "[data-stage]",
-        { start: "top 80%", stagger: 0.15, duration: 0.85 },
-      );
-
-      reveal("[data-svc-head]", { y: 28, opacity: 0 }, "[data-constellation]", {
+      onceReveal("[data-demo-frame]", "[data-demo]", {
+        start: "top 92%",
+        y: 32,
+        duration: 0.9,
+        from: { scale: 0.97 },
+      });
+      onceReveal("[data-portrait]", "[data-stage]", {
         start: "top 80%",
+        stagger: 0.15,
+        duration: 0.85,
+        from: { scale: 0.84, y: 40 },
       });
-
-      reveal("[data-story-card]", { y: 40, opacity: 0 }, "[data-story-grid]", {
-        stagger: 0.12,
+      onceReveal("[data-svc-head]", "[data-constellation]", {
+        start: "top 80%",
+        y: 28,
       });
-
-      reveal("[data-step]", { y: 40, opacity: 0 }, "[data-steps]", {
+      onceReveal("[data-capability]", "[data-capabilities]", {
+        stagger: 0.08,
+        y: 24,
+      });
+      onceReveal("[data-step]", "[data-steps]", {
         start: "top 75%",
-        stagger: 0.12,
+        stagger: 0.1,
+        y: 24,
       });
 
-      reveal("[data-audience-card]", { y: 36, opacity: 0 }, "[data-audience]", {
+      gsap.from("[data-step-line]", {
+        scaleX: 0,
+        duration: 1.1,
+        ease: "power3.out",
+        transformOrigin: "left center",
+        scrollTrigger: {
+          trigger: "[data-steps]",
+          start: "top 75%",
+          toggleActions: "play none none none",
+        },
+      });
+      gsap.to("[data-step-num]", {
+        color: "#141413",
+        duration: 0.45,
         stagger: 0.12,
+        ease: "power2.out",
+        scrollTrigger: {
+          trigger: "[data-steps]",
+          start: "top 75%",
+          toggleActions: "play none none none",
+        },
       });
 
-      reveal(
-        "[data-cta-block] > *",
-        { y: 40, opacity: 0 },
-        "[data-cta-block]",
-        { stagger: 0.1 },
-      );
+      onceReveal("[data-cta-block] > *", "[data-cta-block]", {
+        stagger: 0.1,
+        y: 28,
+      });
 
       gsap.fromTo(
         "[data-footer-mark]",
@@ -449,12 +422,6 @@ export default function LandingPage() {
               Product
             </a>
             <a
-              href="#story"
-              className="text-base font-medium tracking-[-0.03em] text-[#141413]"
-            >
-              Story
-            </a>
-            <a
               href="#how"
               className="text-base font-medium tracking-[-0.03em] text-[#141413]"
             >
@@ -500,9 +467,6 @@ export default function LandingPage() {
             <a href="#services" onClick={() => setMenuOpen(false)}>
               Product
             </a>
-            <a href="#story" onClick={() => setMenuOpen(false)}>
-              Story
-            </a>
             <a href="#how" onClick={() => setMenuOpen(false)}>
               How it works
             </a>
@@ -520,209 +484,77 @@ export default function LandingPage() {
       {/* Hero */}
       <section
         data-hero
-        className="relative mx-auto max-w-[1280px] overflow-visible px-6 pt-28 pb-16 sm:px-10 sm:pt-32 lg:px-12"
+        className="relative mx-auto max-w-[880px] px-6 pt-32 pb-8 text-center sm:px-10 sm:pt-40 sm:pb-12"
       >
-        <LandingFloat
-          src="/decorative/git-branch.svg"
-          kind="svg"
-          className="top-40 -left-20 rotate-[-8deg] xl:-left-28"
-          width={52}
-          height={70}
-        />
-        <LandingFloat
-          src="/decorative/network-nodes.svg"
-          kind="svg"
-          className="top-44 -right-20 rotate-[7deg] xl:-right-28"
-          width={72}
-          height={60}
-        />
-        <LandingFloat
-          src="/onboarding/github-logo.png"
-          kind="logo"
-          className="bottom-36 -left-16 rotate-[-5deg] xl:-left-24"
-          width={40}
-          height={40}
-        />
-        <LandingFloat
-          src="/onboarding/meet-logo.png"
-          kind="logo"
-          className="-right-16 bottom-40 rotate-[5deg] xl:-right-24"
-          width={40}
-          height={40}
-        />
-
-        <div className="relative z-10 grid gap-8 lg:grid-cols-[1.1fr_0.9fr] lg:items-end lg:gap-16">
-          <div>
-            <Eyebrow>
-              <span data-hero-el>For builders</span>
-            </Eyebrow>
-            <h1
-              data-hero-el
-              className="font-display mt-4 text-[40px] leading-none tracking-[-0.02em] sm:text-[48px] lg:text-[64px] lg:leading-[64px]"
-            >
-              Understand your GitHub repos with clarity
-            </h1>
-          </div>
-          <div data-hero-el className="max-w-md">
-            <p className="text-base leading-[1.4] font-[450] text-[#141413]">
-              Ask the codebase. Capture meetings. Read commit history in plain
-              language. Generate repository overviews, review PR risk, and turn
-              Git tags into draft releases from the same shared workspace.
-            </p>
-            <div className="mt-6">
-              <InkButton href="/sign-up">Get started</InkButton>
-            </div>
-          </div>
+        <div data-hero-kicker className="flex justify-center">
+          <Eyebrow>For builders</Eyebrow>
         </div>
-
-        <div
-          data-hero-el
-          data-hero-frame
-          className="shadow-lift relative z-10 mt-12 overflow-hidden rounded-[40px] bg-[#141413] ring-1 ring-black/10"
-          style={{ height: "min(62vh, 560px)" }}
-        >
-          <video
-            ref={heroVideoRef}
-            className="h-full w-full object-cover"
-            src={HERO_DEMO_VIDEO}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="auto"
-            aria-label="Gitwork product demo"
-          />
-        </div>
+        <h1 className="font-display mt-5 text-[44px] leading-[0.98] tracking-[-0.03em] sm:text-[60px] lg:text-[72px]">
+          <span className="block overflow-hidden pb-[0.08em] -mb-[0.08em]">
+            <span data-hero-line className="block">
+              Understand your GitHub
+              <br />
+              <span className="whitespace-nowrap">repos with clarity</span>
+            </span>
+          </span>
+        </h1>
         <p
-          data-hero-el
-          className="relative z-10 mt-6 max-w-md text-sm leading-relaxed font-[450] text-[#141413]"
+          data-hero-copy
+          className="mx-auto mt-6 max-w-xl text-base leading-[1.5] font-[450] text-[#3d3a37] sm:text-lg"
         >
-          One workspace for questions, meetings, and commit stories around every
-          linked repository.
+          Ask the codebase, capture meetings, and read commit history in plain
+          language, from the same workspace.
         </p>
+        <div
+          data-hero-copy
+          className="mt-8 flex flex-wrap items-center justify-center gap-3"
+        >
+          <InkButton href="/sign-up">Get started</InkButton>
+          <Link
+            href="#demo"
+            className="inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-[#141413]/20 px-6 py-1.5 text-base font-medium tracking-[-0.02em] text-[#141413] transition-colors hover:border-[#141413]"
+          >
+            See product
+          </Link>
+        </div>
       </section>
+
+      <section
+        id="demo"
+        data-demo
+        className="relative mx-auto max-w-[1280px] scroll-mt-28 px-6 pb-8 sm:px-10 lg:px-12"
+      >
+        <div data-demo-frame className="relative origin-center">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -inset-6 -z-10 rounded-[48px] bg-[radial-gradient(ellipse_at_center,rgba(207,69,0,0.14),transparent_70%)] sm:-inset-10"
+          />
+          <div
+            className="shadow-lift relative overflow-hidden rounded-[28px] bg-[#141413] ring-1 ring-black/10 sm:rounded-[36px]"
+            style={{ height: "min(62vh, 560px)" }}
+          >
+            <video
+              ref={heroVideoRef}
+              className="h-full w-full object-cover"
+              src={HERO_DEMO_VIDEO}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="auto"
+              aria-label="Gitwork product demo"
+            />
+          </div>
+        </div>
+      </section>
+
+      <PoweredByStrip />
+
+      <LandingCubesSection />
 
       <LandingPromoSection />
 
-      {/* New features */}
-      <section
-        data-reveal-section
-        className="relative mx-auto max-w-[1280px] overflow-visible px-6 py-24 sm:px-10 lg:px-12"
-      >
-        <LandingFloat
-          src="/decorative/merge-nodes.svg"
-          kind="svg"
-          className="top-20 -left-20 rotate-[-6deg] xl:-left-28"
-          width={64}
-          height={56}
-        />
-        <LandingFloat
-          src="/onboarding/teams-logo.png"
-          kind="logo"
-          className="-right-20 bottom-12 rotate-[5deg] xl:-right-28"
-          width={40}
-          height={40}
-        />
-
-        <div className="relative z-10 mx-auto max-w-3xl text-center">
-          <Eyebrow>
-            <span data-reveal>Latest additions</span>
-          </Eyebrow>
-          <h2
-            data-reveal
-            className="font-display mt-4 text-[32px] leading-[1.1] tracking-[-0.02em] sm:text-[40px]"
-          >
-            What&apos;s new in Gitwork
-          </h2>
-          <p
-            data-reveal
-            className="mx-auto mt-5 max-w-2xl text-base leading-[1.5] font-[450] text-[#696969]"
-          >
-            Faster onboarding, branch-aware answers, safer credentials, and less
-            manual work from pull request review through release day.
-          </p>
-        </div>
-
-        <div className="relative z-10 mt-14 grid gap-6 md:grid-cols-3">
-          {newFeatures.map((feature) => (
-            <article
-              key={feature.id}
-              data-reveal
-              className="rounded-[28px] border border-[#d1cdc7] bg-white p-7 text-left shadow-[rgba(0,0,0,0.04)_0px_8px_24px]"
-            >
-              <span className="inline-flex rounded-full bg-[#f3f0ee] px-4 py-2 text-sm font-medium tracking-[-0.02em] text-[#141413]">
-                {feature.chip}
-              </span>
-              <h3 className="font-display mt-5 text-[28px] leading-[1.15] tracking-[-0.02em] text-[#141413]">
-                {feature.title}
-              </h3>
-              <p className="mt-3 text-base leading-[1.5] font-[450] text-[#696969]">
-                {feature.body}
-              </p>
-              <Link
-                href={feature.href}
-                className="mt-6 inline-flex items-center gap-2 text-sm font-medium text-[#141413] transition-transform hover:translate-x-1"
-              >
-                Explore feature
-                <ArrowRight className="size-4" />
-              </Link>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* Problem */}
-      <section
-        data-reveal-section
-        className="relative mx-auto max-w-[1280px] overflow-visible px-6 py-24 sm:px-10 lg:px-12 lg:py-32"
-      >
-        <LandingFloat
-          src="/onboarding/zoom-logo.png"
-          kind="logo"
-          className="top-28 -left-20 rotate-[4deg] xl:-left-28"
-          width={56}
-          height={28}
-        />
-        <LandingFloat
-          src="/decorative/file-tree.svg"
-          kind="svg"
-          className="-right-20 bottom-16 rotate-[-5deg] xl:-right-28"
-          width={48}
-          height={64}
-        />
-
-        <div className="relative z-10">
-          <Eyebrow>
-            <span data-reveal>The quiet problem</span>
-          </Eyebrow>
-          <div className="mt-6 grid gap-10 lg:grid-cols-2 lg:gap-20">
-            <h2
-              data-reveal
-              className="font-display text-[36px] leading-[44px] tracking-[-0.02em]"
-            >
-              Code moves fast. Context gets lost between GitHub, chat, and
-              calls.
-            </h2>
-            <div
-              data-reveal
-              className="space-y-5 text-base leading-[1.4] font-[450] text-[#696969]"
-            >
-              <p>
-                New contributors spend days asking where things live. Seniors
-                answer the same questions because the map of the repo only lives
-                in people&apos;s heads.
-              </p>
-              <p>
-                Meeting notes scatter across docs. Decisions made on a call
-                never find their way back to the project. Commit history stays
-                dense when you only need the story.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Constellation services — SVG lives only in the stage, under portraits */}
+      {/* Constellation services. SVG lives only in the stage, under portraits */}
       <section
         id="services"
         data-constellation
@@ -831,115 +663,54 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Story — interactive cards */}
       <section
-        id="story"
-        data-reveal-section
-        className="relative mx-auto max-w-[1280px] scroll-mt-28 overflow-visible px-6 py-24 sm:px-10 lg:px-12 lg:py-32"
+        data-capabilities
+        className="relative mx-auto max-w-[1280px] px-6 py-20 sm:px-10 lg:px-12"
       >
-        <LandingFloat
-          src="/decorative/angle-brackets.svg"
-          kind="svg"
-          className="top-36 -left-20 rotate-[6deg] xl:-left-28"
-          width={48}
-          height={48}
-        />
-        <LandingFloat
-          src="/onboarding/meet-logo.png"
-          kind="logo"
-          className="-right-20 bottom-20 rotate-[-5deg] xl:-right-28"
-          width={40}
-          height={40}
-        />
-
-        <div className="relative z-10">
-          <p
-            aria-hidden
-            className="font-display pointer-events-none mb-2 text-[64px] leading-none tracking-[-0.02em] text-[#e8e2da] select-none sm:text-[80px] lg:text-[112px]"
-          >
-            Story
-          </p>
-          <Eyebrow>
-            <span data-reveal>The story</span>
-          </Eyebrow>
-          <h2
-            data-reveal
-            className="font-display mt-4 max-w-2xl text-[36px] leading-[44px] tracking-[-0.02em]"
-          >
-            From empty account to a workspace that remembers your repo
+        <div className="max-w-2xl">
+          <Eyebrow>Also in the workspace</Eyebrow>
+          <h2 className="font-display mt-4 text-[32px] leading-[1.1] tracking-[-0.02em] sm:text-[40px]">
+            From first look to release day
           </h2>
-
-          <div
-            data-story-grid
-            className="mt-16 grid gap-6 md:grid-cols-3 md:gap-8"
-          >
-            {storyCards.map((card, i) => {
-              const active = activeStory === i;
-              return (
-                <article
-                  key={card.id}
-                  data-story-card
-                  onMouseEnter={() => setActiveStory(i)}
-                  onFocusCapture={() => setActiveStory(i)}
-                  className={`group rounded-[40px] border transition-all duration-300 ${
-                    active
-                      ? "scale-[1.02] border-[#141413] bg-white shadow-[rgba(0,0,0,0.08)_0px_24px_48px]"
-                      : "border-transparent bg-[#fcfbfa] hover:border-[#141413]/20"
-                  }`}
-                >
-                  <div className="flex h-full flex-col p-8 sm:p-9">
-                    <span className="inline-flex w-fit rounded-full bg-[#f3f0ee] px-4 py-2 text-sm font-medium tracking-[-0.02em] text-[#141413]">
-                      {card.chip}
-                    </span>
-                    <h3 className="font-display mt-6 text-2xl leading-[1.2] tracking-[-0.02em]">
-                      {card.title}
-                    </h3>
-                    <p className="mt-3 flex-1 text-base leading-[1.4] font-[450] text-[#696969]">
-                      {card.body}
-                    </p>
-                    <Link
-                      href={card.href}
-                      className="mt-8 inline-flex items-center gap-2 text-base font-medium tracking-[-0.02em] text-[#141413] transition-transform group-hover:translate-x-1"
-                    >
-                      Try it
-                      <ArrowRight className="size-4" />
-                    </Link>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+        </div>
+        <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {capabilities.map((feature) => (
+            <article
+              key={feature.id}
+              data-capability
+              className="group relative overflow-hidden rounded-[28px] border border-[#d1cdc7] bg-white p-6 text-left"
+            >
+              <span
+                aria-hidden
+                className="absolute inset-x-0 top-0 h-0.5 origin-left scale-x-0 bg-[#cf4500] transition-transform duration-500 ease-out group-hover:scale-x-100"
+              />
+              <span className="inline-flex rounded-full bg-[#f3f0ee] px-3 py-1.5 text-sm font-medium tracking-[-0.02em] text-[#141413]">
+                {feature.chip}
+              </span>
+              <h3 className="font-display mt-4 text-[22px] leading-[1.2] tracking-[-0.02em] text-[#141413]">
+                {feature.title}
+              </h3>
+              <p className="mt-3 text-sm leading-[1.5] font-[450] text-[#696969]">
+                {feature.body}
+              </p>
+              <Link
+                href={feature.href}
+                className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-[#141413] transition-transform group-hover:translate-x-1"
+              >
+                Explore
+                <ArrowRight className="size-4" />
+              </Link>
+            </article>
+          ))}
         </div>
       </section>
 
-      {/* How it works */}
       <section
         id="how"
         data-steps
-        className="relative scroll-mt-28 overflow-hidden bg-[#fcfbfa] px-6 py-24 sm:px-10 lg:px-12 lg:py-32"
+        className="relative scroll-mt-28 bg-[#fcfbfa] px-6 py-20 sm:px-10 lg:px-12 lg:py-24"
       >
-        <LandingFloat
-          src="/onboarding/github-logo.png"
-          kind="logo"
-          className="top-40 left-8 rotate-[-5deg] xl:left-14"
-          width={40}
-          height={40}
-        />
-        <LandingFloat
-          src="/decorative/browser-window.svg"
-          kind="svg"
-          className="right-8 bottom-24 rotate-[6deg] xl:right-14"
-          width={56}
-          height={44}
-        />
-
         <div className="relative z-10 mx-auto max-w-[1280px]">
-          <p
-            aria-hidden
-            className="font-display pointer-events-none mb-2 text-[64px] leading-none tracking-[-0.02em] text-[#e8e2da] select-none sm:text-[80px] lg:text-[112px]"
-          >
-            How it works
-          </p>
           <Eyebrow>
             <span data-step>Get started</span>
           </Eyebrow>
@@ -949,76 +720,34 @@ export default function LandingPage() {
           >
             Four steps from signup to a useful workspace
           </h2>
-          <ol className="mt-16 grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
-            {steps.map((step) => (
-              <li key={step.n} data-step>
-                <span className="font-display text-[36px] tracking-[-0.02em] text-[#d1cdc7]">
-                  {step.n}
-                </span>
-                <h3 className="font-display mt-4 text-2xl leading-[1.2] tracking-[-0.02em]">
-                  {step.title}
-                </h3>
-                <p className="mt-3 text-base leading-[1.4] font-[450] text-[#696969]">
-                  {step.body}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </section>
-
-      {/* Who — interactive audience cards */}
-      <section
-        data-audience
-        className="relative mx-auto max-w-[1280px] overflow-visible px-6 py-24 sm:px-10 lg:px-12 lg:py-32"
-      >
-        <LandingFloat
-          src="/decorative/chat-bubble.svg"
-          kind="svg"
-          className="top-32 -left-20 rotate-[5deg] xl:-left-28"
-          width={52}
-          height={52}
-        />
-        <LandingFloat
-          src="/onboarding/zoom-logo.png"
-          kind="logo"
-          className="-right-20 bottom-24 rotate-[-4deg] xl:-right-28"
-          width={56}
-          height={28}
-        />
-
-        <div className="relative z-10">
-          <p
-            aria-hidden
-            className="font-display pointer-events-none mb-2 text-[64px] leading-none tracking-[-0.02em] text-[#e8e2da] select-none sm:text-[80px] lg:text-[112px]"
-          >
-            Who it helps
-          </p>
-          <Eyebrow>
-            <span>Audience</span>
-          </Eyebrow>
-          <h2 className="font-display mt-4 max-w-2xl text-[36px] leading-[44px] tracking-[-0.02em]">
-            Small teams and solo builders who live in GitHub
-          </h2>
-          <div className="mt-14 grid gap-6 md:grid-cols-3 md:gap-8">
-            {audience.map((item) => (
-              <Link
-                key={item.t}
-                href="/sign-up"
-                data-audience-card
-                className="group rounded-[40px] border border-transparent bg-white p-8 shadow-[rgba(0,0,0,0.04)_0px_4px_24px] transition-all duration-300 hover:-translate-y-1 hover:border-[#141413]/15 hover:shadow-[rgba(0,0,0,0.08)_0px_24px_48px] sm:p-9"
-              >
-                <h3 className="font-display text-2xl tracking-[-0.02em]">
-                  {item.t}
-                </h3>
-                <p className="mt-3 text-base leading-[1.4] font-[450] text-[#696969]">
-                  {item.b}
-                </p>
-                <span className="mt-8 inline-flex size-12 items-center justify-center rounded-full bg-[#f3f0ee] transition-transform group-hover:translate-x-1 group-hover:bg-[#141413] group-hover:text-[#f3f0ee]">
-                  <ArrowRight className="size-5" />
-                </span>
-              </Link>
-            ))}
+          <div className="relative mt-14">
+            <div
+              aria-hidden
+              className="pointer-events-none absolute top-[18px] right-[8%] left-[8%] hidden h-px bg-[#e4dfd9] lg:block"
+            >
+              <div
+                data-step-line
+                className="h-full origin-left bg-[#141413]"
+              />
+            </div>
+            <ol className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
+              {steps.map((step) => (
+                <li key={step.n} data-step className="relative">
+                  <span
+                    data-step-num
+                    className="font-display relative z-10 inline-block bg-[#fcfbfa] pr-3 text-[36px] tracking-[-0.02em] text-[#d1cdc7]"
+                  >
+                    {step.n}
+                  </span>
+                  <h3 className="font-display mt-4 text-2xl leading-[1.2] tracking-[-0.02em]">
+                    {step.title}
+                  </h3>
+                  <p className="mt-3 text-base leading-[1.4] font-[450] text-[#696969]">
+                    {step.body}
+                  </p>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
       </section>
@@ -1026,7 +755,6 @@ export default function LandingPage() {
       {/* Pricing */}
       <section
         id="pricing"
-        data-reveal-section
         className="relative mx-auto max-w-[1280px] overflow-visible px-6 py-16 sm:px-10 lg:px-12"
       >
         <div className="max-w-2xl">
@@ -1036,7 +764,7 @@ export default function LandingPage() {
           </h2>
           <p className="mt-4 text-base leading-[1.4] font-[450] text-[#696969]">
             Unlimited projects on every plan. Feature limits and AI capacity
-            stay separate — when credits hit zero, your repos and saved answers
+            stay separate. When credits hit zero, your repos and saved answers
             stay.
           </p>
         </div>

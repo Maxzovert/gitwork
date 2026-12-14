@@ -237,7 +237,7 @@ export function PlanComparisonTable({
         </div>
         <p className="mt-3 text-xs text-[#696969]">
           Feature limits and AI credits are separate. Zero credits stops new AI
-          work — projects and saved answers stay.
+          work. Projects and saved answers stay.
         </p>
       </div>
     );
@@ -407,7 +407,7 @@ export function PlanComparisonTable({
       <p className="mt-2 text-xs text-[#696969]">
         Plans unlock features and allotments. A month lasts 30 days and a year
         lasts 365 days. Neither renews automatically. AI credits meter
-        processing — projects and saved answers stay when the balance hits
+        processing. Projects and saved answers stay when the balance hits
         zero.
       </p>
     </div>
