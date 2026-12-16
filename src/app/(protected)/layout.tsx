@@ -1,30 +1,63 @@
-import { SidebarProvider } from '@/components/ui/sidebar'
-import { UserButton } from '@clerk/nextjs'
-import React from 'react'
-import Appsidebar from './app-sidebar'
+import { SidebarProvider } from "@/components/ui/sidebar";
+import { ensureDbUser } from "@/lib/ensure-user";
+import React, { Suspense } from "react";
+import { redirect } from "next/navigation";
+import Appsidebar from "./app-sidebar";
+import { AppTopBar } from "@/components/app-top-bar";
+import { AppBootGate } from "@/components/app-boot-gate";
+import { PromoClaimHost } from "@/components/promo-claim-host";
+import { getSessionUser } from "@/lib/auth0";
+import {
+  hasValidMfaOk,
+  setMfaPendingCookie,
+} from "@/lib/security-session";
+import { db } from "@/server/db";
+
+export const dynamic = "force-dynamic";
 
 type Props = {
-    children: React.ReactNode
-}
+  children: React.ReactNode;
+};
 
-const SidebarLayout = ({children} : Props) => {
+const SidebarLayout = async ({ children }: Props) => {
+  const user = await getSessionUser();
+  if (!user?.userId) {
+    redirect("/sign-in");
+  }
+  const userId = await ensureDbUser();
+
+  const security = await db.user.findUnique({
+    where: { id: userId },
+    select: { totpEnabled: true, sessionVersion: true },
+  });
+  if (security?.totpEnabled) {
+    const mfaOk = await hasValidMfaOk(userId, security.sessionVersion);
+    if (!mfaOk) {
+      await setMfaPendingCookie(userId);
+      redirect("/sign-in/2fa?returnTo=/dashboard");
+    }
+  }
+
   return (
     <SidebarProvider>
-        <Appsidebar/>
-      <main className='w-full m-2'>
-        <div className='flex items-center gap-2 border-sidebar-border border shadow- rounded-md p-2 px-4'>
-          {/* searchbar */}
-          <div className="ml-auto"></div>
-          <UserButton/>
+      <AppBootGate>
+        <div className="flex min-h-svh w-full bg-[#f3f0ee]">
+          <Appsidebar />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <AppTopBar />
+            <main className="relative flex-1 overflow-y-auto">
+              <div className="relative mx-auto w-full max-w-6xl px-4 py-6 sm:px-5 sm:py-7 lg:px-6">
+                {children}
+              </div>
+            </main>
+          </div>
         </div>
-        <div className="h-4"></div>     
-        {/* main contet    */}
-        <div className="border-sidebar-border bg-sidebar border shadow rounded-md overflow-y-scroll h-[calc(100vh-6rem)] p-4">
-          {children}
-        </div>
-      </main>
+        <Suspense fallback={null}>
+          <PromoClaimHost />
+        </Suspense>
+      </AppBootGate>
     </SidebarProvider>
-  )
-}
+  );
+};
 
-export default SidebarLayout
+export default SidebarLayout;
