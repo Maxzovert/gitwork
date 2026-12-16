@@ -1,6 +1,8 @@
 /**
  * Regional billing: country → currency + fixed local plan/pack prices.
- * Plan base marketing prices: Pro ₹599 / Plus ₹1,299 (INR).
+ * USD plans: Pro $8 / month or $90 / year, Plus $16 / month or $180 / year.
+ * Other currencies keep their monthly prices. Yearly prices use the same
+ * $90-per-$8 ratio, rounded to the nearest whole currency unit.
  */
 
 export type BillingCurrency = "inr" | "usd" | "eur" | "gbp";
@@ -31,15 +33,33 @@ const COUNTRY_BY_CODE = new Map(
   BILLING_COUNTRIES.map((c) => [c.code, c] as const),
 );
 
-/** Plan prices in minor units (paise / cents) by currency. */
+export type PlanBillingInterval = "month" | "year";
+
+export type PlanCatalogId = "pro_30d" | "plus_30d" | "pro_365d" | "plus_365d";
+
+type TierPrice = { month: number; year: number };
+
+/** Plan prices in minor units (paise / cents) by currency and interval. */
 export const PLAN_PRICES: Record<
   BillingCurrency,
-  { pro: number; plus: number }
+  { pro: TierPrice; plus: TierPrice }
 > = {
-  inr: { pro: 59_900, plus: 129_900 }, // ₹599 / ₹1,299
-  usd: { pro: 799, plus: 1_599 }, // $7.99 / $15.99
-  eur: { pro: 749, plus: 1_499 }, // €7.49 / €14.99
-  gbp: { pro: 649, plus: 1_299 }, // £6.49 / £12.99
+  inr: {
+    pro: { month: 59_900, year: 673_900 }, // ₹599 / ₹6,739
+    plus: { month: 129_900, year: 1_461_400 }, // ₹1,299 / ₹14,614
+  },
+  usd: {
+    pro: { month: 800, year: 9_000 }, // $8 / $90
+    plus: { month: 1_600, year: 18_000 }, // $16 / $180
+  },
+  eur: {
+    pro: { month: 749, year: 8_400 }, // €7.49 / €84
+    plus: { month: 1_499, year: 16_900 }, // €14.99 / €169
+  },
+  gbp: {
+    pro: { month: 649, year: 7_300 }, // £6.49 / £73
+    plus: { month: 1_299, year: 14_600 }, // £12.99 / £146
+  },
 };
 
 /** Credit pack prices in minor units (USD catalog converted to local). */
@@ -107,12 +127,17 @@ export function formatMoney(
   }).format(amountMinor / 100);
 }
 
+export function planBillingInterval(productId: PlanCatalogId): PlanBillingInterval {
+  return productId.endsWith("_365d") ? "year" : "month";
+}
+
 export function planAmountMinor(
-  productId: "pro_30d" | "plus_30d",
+  productId: PlanCatalogId,
   currency: BillingCurrency,
 ): number {
   const prices = PLAN_PRICES[currency];
-  return productId === "pro_30d" ? prices.pro : prices.plus;
+  const tier = productId.startsWith("pro_") ? prices.pro : prices.plus;
+  return planBillingInterval(productId) === "year" ? tier.year : tier.month;
 }
 
 export function creditPackAmountMinor(
@@ -125,6 +150,7 @@ export function creditPackAmountMinor(
 export function priceLabelForPlan(
   plan: "FREE" | "BASIC" | "PRO",
   currency: BillingCurrency,
+  interval: PlanBillingInterval = "month",
 ): { priceLabel: string; cadence: string } {
   if (plan === "FREE") {
     return {
@@ -132,13 +158,12 @@ export function priceLabelForPlan(
       cadence: "forever",
     };
   }
-  const amount =
-    plan === "BASIC"
-      ? PLAN_PRICES[currency].pro
-      : PLAN_PRICES[currency].plus;
+  const tier =
+    plan === "BASIC" ? PLAN_PRICES[currency].pro : PLAN_PRICES[currency].plus;
+  const amount = interval === "year" ? tier.year : tier.month;
   return {
     priceLabel: formatMoney(amount, currency),
-    cadence: "/ 30 days",
+    cadence: interval === "year" ? "/ year" : "/ month",
   };
 }
 

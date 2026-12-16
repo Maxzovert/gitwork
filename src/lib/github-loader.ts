@@ -2,12 +2,19 @@ import { createHash } from "crypto";
 import { GithubRepoLoader } from "@langchain/community/document_loaders/web/github";
 import dotenv from "dotenv";
 import { Document } from "@langchain/core/documents";
-import { Prisma } from "@prisma/client";
-import { summariseCode, generateEmbeddings as embedSummary } from "./gemini";
+import { extractCodeGraph } from "@/lib/code-graph";
+import {
+  embedForProvider,
+  ensureProjectEmbeddingProvider,
+  getProjectEmbeddingProvider,
+  saveEmbedding,
+} from "@/lib/embeddings";
+import type { EmbeddingProviderId } from "@/lib/embedding-provider";
+import { refundIndexChargeOnce, sweepStaleIndexingJobs } from "@/lib/job-sweep";
+import { summariseCode } from "./gemini";
 import { db } from "@/server/db";
 import {
   indexCost,
-  refundCredits,
   resolveBillingUserId,
   resolveProjectOwnerPlan,
   spendCredits,
@@ -207,38 +214,12 @@ export async function listGithubBranches(
   };
 }
 
-/**
- * Prisma parameterized `$1::vector` often fails to cast on Neon/pgvector.
- * Inline a numeric-only vector literal via Prisma.raw, then verify it stuck.
- */
+/** Gemini 768-d helper. New indexes pass the project provider into saveEmbedding. */
 export async function saveSummaryEmbedding(
   id: string,
   embedding: number[],
 ) {
-  if (embedding.length !== 768) {
-    throw new Error(
-      `Expected 768-dim embedding, got ${embedding.length} for id ${id}`,
-    );
-  }
-
-  const vectorLiteral = `[${embedding.map(Number).join(",")}]`;
-
-  await db.$executeRaw`
-    UPDATE "SourceCodeEmbeddings"
-    SET "summaryEmbeddings" = ${Prisma.raw(`'${vectorLiteral}'::vector`)}
-    WHERE id = ${id}
-  `;
-
-  const check = (await db.$queryRawUnsafe(
-    `SELECT ("summaryEmbeddings" IS NOT NULL) AS ok
-     FROM "SourceCodeEmbeddings"
-     WHERE id = $1`,
-    id,
-  )) as Array<{ ok: boolean }>;
-
-  if (!check[0]?.ok) {
-    throw new Error(`Embedding write did not persist for id ${id}`);
-  }
+  await saveEmbedding(id, "GEMINI", embedding);
 }
 
 /** Embed filename + summary + code snippet so symbols like csv/export are searchable. */
@@ -246,29 +227,37 @@ async function embedForRetrieval(
   filename: string,
   summary: string,
   sourcecode = "",
+  provider: EmbeddingProviderId = "GEMINI",
 ) {
   const snippet = sourcecode.slice(0, 2500);
-  return embedSummary(
+  return embedForProvider(
+    provider,
     `File: ${filename}\n\nSummary: ${summary}\n\nCode:\n${snippet}`,
+    "document",
   );
 }
 
-/** Fill summaryEmbeddings for rows that were stored with NULL vectors. */
-export async function backfillNullEmbeddings(projectId: string) {
+/** Fill the project's embedding column for rows that were stored with NULL vectors. */
+export async function backfillNullEmbeddings(projectId: string, limit?: number) {
+  const provider = await getProjectEmbeddingProvider(projectId);
+  const column = provider === "VOYAGE" ? "voyageEmbeddings" : "summaryEmbeddings";
   const project = await db.project.findUnique({
     where: { id: projectId },
     select: { activeBranch: true, defaultBranch: true },
   });
   const branch = project?.activeBranch ?? project?.defaultBranch;
+  const capped = limit && limit > 0 ? Math.floor(limit) : null;
 
   const nullRows = (await db.$queryRawUnsafe(
     `SELECT id, filename, summary, sourcecode
      FROM "SourceCodeEmbeddings"
      WHERE "projectId" = $1
        AND ($2::text IS NULL OR "branch" = $2)
-       AND "summaryEmbeddings" IS NULL`,
+       AND "${column}" IS NULL
+     ${capped ? "LIMIT $3" : ""}`,
     projectId,
     branch ?? null,
+    ...(capped ? [capped] : []),
   )) as Array<{
     id: string;
     filename: string;
@@ -293,8 +282,9 @@ export async function backfillNullEmbeddings(projectId: string) {
         row.filename,
         row.summary,
         row.sourcecode,
+        provider,
       );
-      await saveSummaryEmbedding(row.id, embedding);
+      await saveEmbedding(row.id, provider, embedding);
       filled++;
       console.log(
         `Backfilled ${i + 1}/${nullRows.length}: ${row.filename}`,
@@ -350,12 +340,14 @@ async function processFileForIndexing(params: {
   projectId: string;
   branch: string;
   doc: Document;
+  provider: EmbeddingProviderId;
 }) {
-  const { projectId, branch, doc } = params;
+  const { projectId, branch, doc, provider } = params;
   const filename = String(doc.metadata.source ?? "unknown");
   const sourcecode = JSON.parse(JSON.stringify(doc.pageContent)) as string;
   const summary = await summariseCode(doc);
-  const embedding = await embedForRetrieval(filename, summary, sourcecode);
+  const graph = extractCodeGraph(filename, sourcecode);
+  const embedding = await embedForRetrieval(filename, summary, sourcecode, provider);
   const contentHash = hashContent(sourcecode);
   const blobSha =
     typeof doc.metadata.sha === "string"
@@ -378,6 +370,8 @@ async function processFileForIndexing(params: {
       contentHash,
       blobSha,
       indexedAt: new Date(),
+      imports: graph.imports,
+      symbols: graph.symbols,
     },
     create: {
       projectId,
@@ -387,10 +381,12 @@ async function processFileForIndexing(params: {
       sourcecode,
       contentHash,
       blobSha,
+      imports: graph.imports,
+      symbols: graph.symbols,
     },
   });
 
-  await saveSummaryEmbedding(row.id, embedding);
+  await saveEmbedding(row.id, provider, embedding);
   return { filename, contentHash };
 }
 
@@ -410,19 +406,34 @@ async function updateJobProgress(
     baseSha?: string | null;
   },
 ) {
-  const job = await db.indexingJob.update({
-    where: { id: jobId },
+  // A sweeper may already have failed this job. Don't revive it.
+  const updated = await db.indexingJob.updateMany({
+    where: { id: jobId, status: { in: ["QUEUED", "PROCESSING"] } },
     data,
-    select: { id: true, projectId: true, status: true },
   });
+  if (updated.count === 0) return false;
 
   if (data.status === "COMPLETED" || data.status === "FAILED") {
+    const job = await db.indexingJob.findUnique({
+      where: { id: jobId },
+      select: { id: true, projectId: true },
+    });
+    if (!job) return false;
     void notifyIndexingJobFinished({
       jobId: job.id,
       projectId: job.projectId,
       status: data.status,
     });
   }
+  return true;
+}
+
+async function indexingJobIsOpen(jobId: string) {
+  const job = await db.indexingJob.findUnique({
+    where: { id: jobId },
+    select: { status: true },
+  });
+  return job?.status === "QUEUED" || job?.status === "PROCESSING";
 }
 
 async function upsertBranchIndexState(params: {
@@ -587,13 +598,11 @@ export async function runIndexingJob(
     triggeredByUserId?: string | null;
   },
 ) {
-  await updateJobProgress(jobId, {
+  const started = await updateJobProgress(jobId, {
     status: "PROCESSING",
     errorMessage: null,
   });
-
-  let billedUserId: string | null = null;
-  let billedAmount = 0;
+  if (!started) return;
 
   try {
     const [docs, commitSha, existingRows] = await Promise.all([
@@ -611,14 +620,13 @@ export async function runIndexingJob(
 
     const maxFiles = await maxFilesForProject(projectId);
     const filesToIndex = pickFilesToIndex(docs, maxFiles);
-    const charge = await chargeIndexingCredits({
+    if (!(await indexingJobIsOpen(jobId))) return;
+    await chargeIndexingCredits({
       projectId,
       fileCount: filesToIndex.length,
       jobId,
       triggeredByUserId: options?.triggeredByUserId,
     });
-    billedUserId = charge.userId;
-    billedAmount = charge.spent;
 
     await updateJobProgress(jobId, {
       totalFiles: filesToIndex.length,
@@ -635,8 +643,10 @@ export async function runIndexingJob(
     let processedFiles = 0;
     let failedFiles = 0;
     let modifiedFiles = 0;
+    const provider = await ensureProjectEmbeddingProvider(projectId);
 
     for (let index = 0; index < filesToIndex.length; index++) {
+      if (!(await indexingJobIsOpen(jobId))) return;
       const doc = filesToIndex[index]!;
       const filename = String(doc.metadata.source ?? "unknown");
       const sourcecode = String(doc.pageContent ?? "");
@@ -649,6 +659,7 @@ export async function runIndexingJob(
             projectId,
             branch,
             doc,
+            provider,
           });
           modifiedFiles++;
         }
@@ -658,16 +669,19 @@ export async function runIndexingJob(
       }
 
       processedFiles++;
-      await updateJobProgress(jobId, {
+      const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
         modifiedFiles,
       });
+      if (!stillOpen) return;
 
       if (index < filesToIndex.length - 1) {
         await pauseBetweenIndexFiles(projectId);
       }
     }
+
+    if (!(await indexingJobIsOpen(jobId))) return;
 
     const removedFiles = existingRows
       .filter((row) => !selectedFilenames.has(row.filename))
@@ -716,14 +730,7 @@ export async function runIndexingJob(
     });
   } catch (error) {
     console.error("Indexing job failed:", error);
-    if (billedUserId && billedAmount > 0) {
-      await refundCredits({
-        userId: billedUserId,
-        amount: billedAmount,
-        projectId,
-        referenceId: jobId,
-      }).catch(() => undefined);
-    }
+    await refundIndexChargeOnce(jobId, projectId).catch(() => undefined);
     await updateJobProgress(jobId, {
       status: "FAILED",
       finishedAt: new Date(),
@@ -745,15 +752,14 @@ export async function runIncrementalIndexingJob(
     triggeredByUserId?: string | null;
   },
 ) {
-  await updateJobProgress(jobId, {
+  const started = await updateJobProgress(jobId, {
     status: "PROCESSING",
     errorMessage: null,
     baseSha,
     commitSha: headSha,
   });
+  if (!started) return;
 
-  let billedUserId: string | null = null;
-  let billedAmount = 0;
 
   try {
     const diff = await diffBranchSince({
@@ -838,14 +844,13 @@ export async function runIncrementalIndexingJob(
       return true;
     });
 
-    const charge = await chargeIndexingCredits({
+    if (!(await indexingJobIsOpen(jobId))) return;
+    await chargeIndexingCredits({
       projectId,
       fileCount: pathsToFetch.length,
       jobId,
       triggeredByUserId: options?.triggeredByUserId,
     });
-    billedUserId = charge.userId;
-    billedAmount = charge.spent;
 
     await updateJobProgress(jobId, {
       totalFiles: pathsToFetch.length + removedPaths.length,
@@ -877,8 +882,10 @@ export async function runIncrementalIndexingJob(
     let failedFiles = 0;
     let modifiedFiles = 0;
     let addedFiles = 0;
+    const provider = await ensureProjectEmbeddingProvider(projectId);
 
     for (let index = 0; index < pathsToFetch.length; index++) {
+      if (!(await indexingJobIsOpen(jobId))) return;
       const filename = pathsToFetch[index]!;
       const file = contents.get(filename);
       if (!file) {
@@ -897,7 +904,7 @@ export async function runIncrementalIndexingJob(
             pageContent: file.content,
             metadata: { source: filename, sha: file.sha },
           });
-          await processFileForIndexing({ projectId, branch, doc });
+          await processFileForIndexing({ projectId, branch, doc, provider });
           if (isNew) addedFiles++;
           else modifiedFiles++;
         }
@@ -907,17 +914,20 @@ export async function runIncrementalIndexingJob(
       }
 
       processedFiles++;
-      await updateJobProgress(jobId, {
+      const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
         addedFiles,
         modifiedFiles,
       });
+      if (!stillOpen) return;
 
       if (index < pathsToFetch.length - 1) {
         await pauseBetweenIndexFiles(projectId);
       }
     }
+
+    if (!(await indexingJobIsOpen(jobId))) return;
 
     await finalizeBranchIndex({
       projectId,
@@ -954,14 +964,7 @@ export async function runIncrementalIndexingJob(
     });
   } catch (error) {
     console.error("Incremental indexing failed:", error);
-    if (billedUserId && billedAmount > 0) {
-      await refundCredits({
-        userId: billedUserId,
-        amount: billedAmount,
-        projectId,
-        referenceId: jobId,
-      }).catch(() => undefined);
-    }
+    await refundIndexChargeOnce(jobId, projectId).catch(() => undefined);
     await updateJobProgress(jobId, {
       status: "FAILED",
       finishedAt: new Date(),
@@ -970,7 +973,20 @@ export async function runIncrementalIndexingJob(
   }
 }
 
-export async function startIndexingJob(params: {
+async function scheduleIndexing(task: () => Promise<void>) {
+  const run = () => {
+    void task().catch((error) => console.error("indexing job failed", error));
+  };
+  try {
+    const { after } = await import("next/server");
+    after(run);
+  } catch (error) {
+    console.warn("after() unavailable, running indexing in-process", error);
+    run();
+  }
+}
+
+async function claimIndexingJob(params: {
   projectId: string;
   githubUrl: string;
   branch?: string;
@@ -981,7 +997,11 @@ export async function startIndexingJob(params: {
   mode?: "FULL" | "INCREMENTAL";
   baseSha?: string | null;
   headSha?: string | null;
+  /** When a job is already running, queue this SHA for a follow-up incremental run. */
+  queueIfBusy?: string | null;
 }) {
+  await sweepStaleIndexingJobs(params.projectId);
+
   const defaultBranch = await getDefaultBranch(
     params.githubUrl,
     params.githubToken,
@@ -1022,45 +1042,113 @@ export async function startIndexingJob(params: {
   const useIncremental =
     mode === "INCREMENTAL" && baseSha && !isZeroSha(baseSha) && baseSha !== headSha;
 
-  const job = await db.indexingJob.create({
-    data: {
-      projectId: params.projectId,
-      branch,
-      triggeredByUserId: params.triggeredByUserId,
-      status: "QUEUED",
-      mode: useIncremental ? "INCREMENTAL" : "FULL",
-      baseSha: useIncremental ? baseSha : null,
-      commitSha: headSha,
-    },
+  const claimed = await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.projectId}))`;
+    const active = await tx.indexingJob.findFirst({
+      where: {
+        projectId: params.projectId,
+        status: { in: ["QUEUED", "PROCESSING"] },
+      },
+    });
+    if (active) return { job: active, created: false as const };
+
+    const job = await tx.indexingJob.create({
+      data: {
+        projectId: params.projectId,
+        branch,
+        triggeredByUserId: params.triggeredByUserId,
+        status: "QUEUED",
+        mode: useIncremental ? "INCREMENTAL" : "FULL",
+        baseSha: useIncremental ? baseSha : null,
+        commitSha: headSha,
+      },
+    });
+    return { job, created: true as const };
   });
+
+  if (!claimed.created) {
+    if (params.queueIfBusy) {
+      await queuePendingIndexSha({
+        projectId: params.projectId,
+        branch,
+        pendingIndexSha: params.queueIfBusy,
+      });
+    }
+    return { job: claimed.job, created: false as const };
+  }
 
   const runOptions = {
     preserveActiveBranch: params.preserveActiveBranch,
     triggeredByUserId: params.triggeredByUserId,
   };
+  const job = claimed.job;
 
   if (useIncremental && baseSha) {
-    void runIncrementalIndexingJob(
-      job.id,
-      params.projectId,
-      params.githubUrl,
-      branch,
-      baseSha,
-      headSha,
-      params.githubToken,
-      runOptions,
+    scheduleIndexing(() =>
+      runIncrementalIndexingJob(
+        job.id,
+        params.projectId,
+        params.githubUrl,
+        branch,
+        baseSha,
+        headSha,
+        params.githubToken,
+        runOptions,
+      ),
     );
   } else {
-    void runIndexingJob(
-      job.id,
-      params.projectId,
-      params.githubUrl,
-      branch,
-      params.githubToken,
-      runOptions,
+    scheduleIndexing(() =>
+      runIndexingJob(
+        job.id,
+        params.projectId,
+        params.githubUrl,
+        branch,
+        params.githubToken,
+        runOptions,
+      ),
     );
   }
 
+  return { job, created: true as const };
+}
+
+/** Stop the running index. The worker exits on its next file, and the charge is refunded once. */
+export async function cancelIndexingJob(projectId: string) {
+  const job = await db.indexingJob.findFirst({
+    where: {
+      projectId,
+      status: { in: ["QUEUED", "PROCESSING"] },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, projectId: true },
+  });
+  if (!job) return null;
+
+  const updated = await db.indexingJob.updateMany({
+    where: { id: job.id, status: { in: ["QUEUED", "PROCESSING"] } },
+    data: {
+      status: "FAILED",
+      finishedAt: new Date(),
+      errorMessage: "Indexing was stopped.",
+    },
+  });
+  if (updated.count === 0) return null;
+
+  await refundIndexChargeOnce(job.id, job.projectId).catch((error) => {
+    console.error(`Failed to refund stopped indexing job ${job.id}:`, error);
+  });
+  void notifyIndexingJobFinished({
+    jobId: job.id,
+    projectId: job.projectId,
+    status: "FAILED",
+  });
+  return job.id;
+}
+
+export async function startIndexingJob(
+  params: Parameters<typeof claimIndexingJob>[0],
+) {
+  const { job } = await claimIndexingJob(params);
   return job;
 }
 
@@ -1075,24 +1163,15 @@ export async function hasActiveIndexingJob(projectId: string) {
   return Boolean(job);
 }
 
-/** Start indexing only when no QUEUED/PROCESSING job exists for the project. */
+/**
+ * Start indexing only when no QUEUED/PROCESSING job exists for the project.
+ * Returns null when a job is already running (the SHA is queued for follow-up).
+ */
 export async function startIndexingJobIfIdle(
-  params: Parameters<typeof startIndexingJob>[0] & {
-    /** When a job is already running, queue this SHA for a follow-up incremental run. */
-    queueIfBusy?: string | null;
-  },
+  params: Parameters<typeof claimIndexingJob>[0],
 ) {
-  if (await hasActiveIndexingJob(params.projectId)) {
-    if (params.queueIfBusy && params.branch) {
-      await queuePendingIndexSha({
-        projectId: params.projectId,
-        branch: params.branch,
-        pendingIndexSha: params.queueIfBusy,
-      });
-    }
-    return null;
-  }
-  return await startIndexingJob(params);
+  const { job, created } = await claimIndexingJob(params);
+  return created ? job : null;
 }
 
 export async function getLatestIndexingJob(projectId: string) {

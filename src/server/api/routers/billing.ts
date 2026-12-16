@@ -53,7 +53,7 @@ const checkoutInput = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("plan"),
-    productId: z.enum(["pro_30d", "plus_30d"]),
+    productId: z.enum(["pro_30d", "plus_30d", "pro_365d", "plus_365d"]),
     couponCode: z.string().trim().max(64).optional(),
   }),
 ]);

@@ -89,10 +89,10 @@ export default function TermsPage() {
         <LegalSection title="Plans, credits, and payments">
           <p>
             Free includes a lifetime credit allotment and tighter feature
-            limits. Pro and Plus are 30-day purchases, not auto-renewing
-            subscriptions. When the period ends, paid entitlements stop unless
-            you buy another period. Credit packs add AI credits and do not
-            change your plan.
+            limits. Pro and Plus are prepaid 30-day or 365-day purchases, not
+            auto-renewing subscriptions. When the period ends, paid entitlements
+            stop unless you buy another period. Credit packs add AI credits and
+            do not change your plan.
           </p>
           <p>
             Credits are spent when Gitwork runs AI or indexing work. A failed

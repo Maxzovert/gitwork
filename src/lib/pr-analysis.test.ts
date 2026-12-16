@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildPatchExcerpt,
   buildPullRequestDeepInput,
+  cacheSatisfies,
   findMissingTests,
   groupFilesByModule,
   normalizePullRequestDeepResult,
@@ -50,6 +51,19 @@ describe("groupFilesByModule", () => {
   it("falls back to top-level folder for unmapped files", () => {
     const groups = groupFilesByModule(["docs/guide.md"], modules);
     expect(groups).toEqual([{ name: "docs (folder)", files: ["docs/guide.md"] }]);
+  });
+});
+
+describe("cacheSatisfies", () => {
+  it("lets a deeper cache satisfy a shallower review", () => {
+    expect(cacheSatisfies("full", "limited")).toBe(true);
+    expect(cacheSatisfies("full", "basic")).toBe(true);
+    expect(cacheSatisfies("limited", "basic")).toBe(true);
+  });
+
+  it("does not let a Pro cache satisfy a Plus review", () => {
+    expect(cacheSatisfies("limited", "full")).toBe(false);
+    expect(cacheSatisfies("basic", "limited")).toBe(false);
   });
 });
 
@@ -146,6 +160,7 @@ describe("normalizePullRequestDeepResult", () => {
     missingTestFiles: [],
     fileSummaries: [],
     recentCommits: [],
+    relatedFiles: [],
     allowedFiles: ["src/a.ts"],
   };
 

@@ -3,11 +3,15 @@ import { getSessionUser } from "@/lib/auth0";
 import {
   AI_CREDIT_COSTS,
   InsufficientCreditsError,
+  getUserBilling,
   refundCredits,
   spendCredits,
 } from "@/lib/credits";
+import { isAllowedMeetingUrl } from "@/lib/meeting-url";
 import { notifyMeetingFinished } from "@/lib/notifications";
-import { PlanForbiddenError, getPlanEntitlements, planAllows } from "@/lib/plans";
+import { PlanForbiddenError, planAllows } from "@/lib/plans";
+import { rateLimit } from "@/lib/rate-limit";
+import { MfaRequiredError, assertMfaSatisfied } from "@/lib/security-session";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { db } from "@/server/db";
 import { NextRequest, NextResponse } from "next/server";
@@ -19,21 +23,18 @@ const bodyParser = z.object({
   meetingId: z.string().min(1),
 });
 
-function isAllowedMeetingUrl(url: string) {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    const cloud = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
-    const isCloudinaryHost =
-      host === "res.cloudinary.com" || host.endsWith(".res.cloudinary.com");
-    if (!isCloudinaryHost) return false;
-    if (!cloud) return process.env.NODE_ENV !== "production";
-    const segments = parsed.pathname.split("/").filter(Boolean);
-    return segments[0] === cloud;
-  } catch {
-    return false;
-  }
+const MEETING_LOCK_MS = 5 * 60 * 1000;
+
+async function meetingChargeIsOpen(meetingId: string) {
+  const [charges, refunds] = await Promise.all([
+    db.creditTransaction.count({
+      where: { referenceId: meetingId, reason: "MEETING", amount: { lt: 0 } },
+    }),
+    db.creditTransaction.count({
+      where: { referenceId: meetingId, reason: "REFUND" },
+    }),
+  ]);
+  return charges > refunds;
 }
 
 export const maxDuration = 300; //5 mins
@@ -46,12 +47,26 @@ export async function POST(req: NextRequest) {
   }
   try {
     await assertUserNotBanned(userId);
+    await assertMfaSatisfied(userId);
   } catch (error) {
-    if (error instanceof AccountBannedError) {
+    if (error instanceof AccountBannedError || error instanceof MfaRequiredError) {
       return NextResponse.json({ error: error.message }, { status: 403 });
     }
     throw error;
   }
+
+  const limited = await rateLimit({
+    key: `ai:meeting:${userId}`,
+    limit: 5,
+    windowMs: 10 * 60_000,
+  });
+  if (!limited.ok) {
+    return NextResponse.json(
+      { error: "Too many meeting requests. Try again in a few minutes." },
+      { status: 429 },
+    );
+  }
+
   try {
     const body = await req.json();
     const { meetingId, projectId } = bodyParser.parse(body);
@@ -81,11 +96,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const actor = await db.user.findUnique({
-      where: { id: userId },
-      select: { plan: true },
-    });
-    if (!planAllows(getPlanEntitlements(actor?.plan).meetings)) {
+    const billing = await getUserBilling(userId);
+    if (!planAllows(billing.entitlements.meetings)) {
       return NextResponse.json(
         { error: new PlanForbiddenError("Meetings", "Pro").message },
         { status: 403 },
@@ -101,15 +113,40 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await spendCredits({
-      userId,
-      amount: AI_CREDIT_COSTS.MEETING,
-      reason: "MEETING",
-      projectId,
-      referenceId: meetingId,
+    const staleBefore = new Date(Date.now() - MEETING_LOCK_MS);
+    const claimed = await db.meeting.updateMany({
+      where: {
+        id: meetingId,
+        projectId,
+        status: { not: "COMPLETED" },
+        OR: [
+          { status: "FAILED" },
+          { processingStartedAt: null },
+          { processingStartedAt: { lt: staleBefore } },
+        ],
+      },
+      data: { status: "PROCESSING", processingStartedAt: new Date() },
     });
+    if (claimed.count === 0) {
+      return NextResponse.json(
+        { error: "This meeting is already being processed." },
+        { status: 409 },
+      );
+    }
 
+    let spentThisCall = false;
     try {
+      if (!(await meetingChargeIsOpen(meetingId))) {
+        await spendCredits({
+          userId,
+          amount: AI_CREDIT_COSTS.MEETING,
+          reason: "MEETING",
+          projectId,
+          referenceId: meetingId,
+        });
+        spentThisCall = true;
+      }
+
       const { summaries } = await processMeeting(meetingUrl);
       await db.issue.createMany({
         data: summaries.map((summary) => ({
@@ -127,6 +164,7 @@ export async function POST(req: NextRequest) {
         data: {
           status: "COMPLETED",
           name: meetingName,
+          processingStartedAt: null,
         },
       });
       void notifyMeetingFinished({
@@ -138,12 +176,18 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({ success: true }, { status: 200 });
     } catch (error) {
-      await refundCredits({
-        userId,
-        amount: AI_CREDIT_COSTS.MEETING,
-        projectId,
-        referenceId: meetingId,
-      }).catch(() => undefined);
+      await db.meeting.update({
+        where: { id: meetingId },
+        data: { status: "FAILED", processingStartedAt: null },
+      });
+      if (spentThisCall || (await meetingChargeIsOpen(meetingId))) {
+        await refundCredits({
+          userId,
+          amount: AI_CREDIT_COSTS.MEETING,
+          projectId,
+          referenceId: meetingId,
+        }).catch(() => undefined);
+      }
       void notifyMeetingFinished({
         meetingId,
         projectId,

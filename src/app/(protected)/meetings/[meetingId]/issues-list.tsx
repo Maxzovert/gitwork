@@ -275,12 +275,16 @@ const IssueList = ({ meetingId }: Props) => {
           title={
             meeting.status === "PROCESSING"
               ? "Still processing"
-              : "No issues found"
+              : meeting.status === "FAILED"
+                ? "Processing failed"
+                : "No issues found"
           }
           description={
             meeting.status === "PROCESSING"
               ? "Issues will appear here once processing finishes."
-              : "No issues were extracted for this meeting."
+              : meeting.status === "FAILED"
+                ? "This recording could not be processed. Upload it again to retry."
+                : "No issues were extracted for this meeting."
           }
         />
       ) : (

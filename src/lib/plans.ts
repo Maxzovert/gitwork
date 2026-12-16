@@ -3,6 +3,8 @@ import type { PlanTier } from "@prisma/client";
 export type QaDepth = "basic" | "full" | "deep";
 export type OverviewDepth = "basic" | "full" | "advanced";
 export type FeatureAccess = false | "limited" | true;
+export type RetrievalLevel = "standard" | "advanced" | "deep";
+export type ReviewDepth = "basic" | "limited" | "full";
 
 export type PlanEntitlements = {
   id: PlanTier;
@@ -105,6 +107,29 @@ export function getPlanEntitlements(plan: PlanTier | null | undefined) {
   return PLAN_ENTITLEMENTS[plan ?? "FREE"];
 }
 
+export function retrievalLevelForPlan(
+  plan: PlanTier | null | undefined,
+): RetrievalLevel {
+  if (plan === "PRO") return "deep";
+  if (plan === "BASIC") return "advanced";
+  return "standard";
+}
+
+export function retrievalLabel(plan: PlanTier) {
+  const level = retrievalLevelForPlan(plan);
+  if (level === "deep") return "Deep";
+  if (level === "advanced") return "Advanced";
+  return "Standard";
+}
+
+export function reviewDepthForPlan(
+  plan: PlanTier | null | undefined,
+): ReviewDepth {
+  if (plan === "PRO") return "full";
+  if (plan === "BASIC") return "limited";
+  return "basic";
+}
+
 export function planAllows(
   access: FeatureAccess,
   options?: { limitedOk?: boolean },
@@ -169,6 +194,8 @@ export const AI_CREDIT_COSTS = {
   MEETING: 2_500,
   DIGEST: 1_200,
   DIGEST_LIMITED: 600,
+  /** Basic single-PR review on Free (diff plus standard retrieval) */
+  PR_BASIC: 350,
   /** Deep single-PR analysis, Pro depth (affected systems + risks) */
   PR_DEEP_LIMITED: 700,
   /** Deep single-PR analysis, Plus depth (+ tests, regressions, history) */
@@ -176,6 +203,12 @@ export const AI_CREDIT_COSTS = {
   CHANGELOG: 800,
   COMMIT_SUMMARY: 120,
 } as const;
+
+export function prReviewCost(depth: ReviewDepth) {
+  if (depth === "full") return AI_CREDIT_COSTS.PR_DEEP_FULL;
+  if (depth === "limited") return AI_CREDIT_COSTS.PR_DEEP_LIMITED;
+  return AI_CREDIT_COSTS.PR_BASIC;
+}
 
 export function qaCostForDepth(depth: QaDepth) {
   if (depth === "deep") return AI_CREDIT_COSTS.QA_DEEP;

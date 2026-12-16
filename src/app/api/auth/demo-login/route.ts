@@ -9,6 +9,7 @@ import { verifyPassword } from "@/lib/password";
 import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 import { safeReturnTo } from "@/lib/safe-return-to";
+import { setMfaPendingCookie } from "@/lib/security-session";
 import { db } from "@/server/db";
 
 export async function POST(request: Request) {
@@ -74,6 +75,7 @@ export async function POST(request: Request) {
       passwordHash: true,
       platformRole: true,
       sessionVersion: true,
+      totpEnabled: true,
     },
   });
 
@@ -100,6 +102,17 @@ export async function POST(request: Request) {
         ? error.message
         : "This account has been restricted.";
     return NextResponse.json({ error: message }, { status: 403 });
+  }
+
+  if (user.totpEnabled) {
+    await setMfaPendingCookie(user.id);
+    const params = new URLSearchParams();
+    if (returnTo) params.set("returnTo", returnTo);
+    const next = params.toString();
+    return NextResponse.json({
+      ok: true,
+      returnTo: `/sign-in/2fa${next ? `?${next}` : ""}`,
+    });
   }
 
   const name =

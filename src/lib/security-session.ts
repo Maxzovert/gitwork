@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
+
+import { db } from "@/server/db";
 
 export const GOOGLE_LINK_COOKIE = "gitwork_google_link";
 export const MFA_PENDING_COOKIE = "gitwork_mfa_pending";
@@ -123,6 +126,17 @@ export async function setMfaPendingCookie(userId: string) {
   );
 }
 
+export async function setMfaPendingOnResponse(
+  response: NextResponse,
+  userId: string,
+) {
+  response.cookies.set(
+    MFA_PENDING_COOKIE,
+    await createMfaPendingToken(userId),
+    cookieOptions(10 * 60),
+  );
+}
+
 export async function clearMfaPendingCookie() {
   const jar = await cookies();
   jar.delete(MFA_PENDING_COOKIE);
@@ -185,4 +199,22 @@ export async function hasValidMfaOk(userId: string, sessionVersion: number) {
   const token = jar.get(MFA_OK_COOKIE)?.value;
   if (!token) return false;
   return verifyMfaOkToken(token, userId, sessionVersion);
+}
+
+export class MfaRequiredError extends Error {
+  constructor() {
+    super("Two-factor authentication is required.");
+    this.name = "MfaRequiredError";
+  }
+}
+
+/** Reject the request when this account has TOTP on and this browser has not passed it. */
+export async function assertMfaSatisfied(userId: string) {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { totpEnabled: true, sessionVersion: true },
+  });
+  if (!user?.totpEnabled) return;
+  const ok = await hasValidMfaOk(userId, user.sessionVersion);
+  if (!ok) throw new MfaRequiredError();
 }

@@ -34,6 +34,12 @@ enum IndexingMode {
     INCREMENTAL
 }
 
+/// Which embedding model a project was first indexed with. Sticky for the life of the repo.
+enum EmbeddingProvider {
+    GEMINI
+    VOYAGE
+}
+
 enum CreditReason {
     QA
     INDEX
@@ -218,6 +224,8 @@ model Project {
     activeBranch       String?
     lastIndexedAt      DateTime?
     lastIndexedCommitSha String?
+    /// Set on first index and never changed. Null until the first index starts.
+    embeddingProvider EmbeddingProvider?
 
     webhookSecret    String?
     githubWebhookId  Int?
@@ -256,7 +264,7 @@ model PullRequestAnalysis {
 
     prNumber Int
     headSha  String
-    depth    String   // "limited" | "full"
+    depth    String   // "basic" | "limited" | "full"
     result   Json
     generatedAt DateTime @default(now())
 
@@ -493,6 +501,12 @@ model SourceCodeEmbeddings {
     indexedAt DateTime @default(now())
 
     summaryEmbeddings Unsupported("vector(768)")?
+    /// Voyage 4 Lite vectors. Separate column because they are 1024-d, not 768.
+    voyageEmbeddings  Unsupported("vector(1024)")?
+    /// Repo-relative import paths extracted at index time.
+    imports           String[] @default([])
+    /// Exported function and class names extracted at index time.
+    symbols           String[] @default([])
     sourcecode        String
     filename          String
     summary           String
@@ -614,6 +628,8 @@ model Meeting {
     createdBy       User?   @relation(fields: [createdByUserId], references: [id])
 
     status MeetingStatus @default(PROCESSING)
+    /// Set when transcription starts. A stale value means the request died.
+    processingStartedAt DateTime?
 
     issues Issue[]
 }
@@ -639,6 +655,7 @@ model Issue {
 enum MeetingStatus {
     PROCESSING
     COMPLETED
+    FAILED
 }
 
 /// One Gemini Developer API call. Cost is a paid-tier list-price estimate, not an invoice.

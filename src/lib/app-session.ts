@@ -117,6 +117,18 @@ export function clearAppSessionCookie(response: NextResponse) {
   });
 }
 
+/** Keep this browser signed in after a session-version bump. Other browsers stay revoked. */
+export async function reissueAppSessionCookie(sessionVersion: number) {
+  const session = await readAppSessionFromCookies();
+  if (!session) return;
+  const token = await createAppSessionToken({
+    ...session,
+    sessionVersion,
+  });
+  const jar = await cookies();
+  jar.set(APP_SESSION_COOKIE, token, appSessionCookieOptions());
+}
+
 export async function readAppSessionFromCookies(): Promise<AppSessionPayload | null> {
   try {
     const jar = await cookies();

@@ -13,6 +13,11 @@ const USD_PER_TOKEN: Record<string, { input: number; output: number }> = {
     output: 1.5 / 1_000_000,
   },
   "gemini-embedding-001": { input: 0.15 / 1_000_000, output: 0 },
+  // Anthropic Sonnet list price: $3 / $15 per 1M tokens.
+  "claude-sonnet-4-5": { input: 3 / 1_000_000, output: 15 / 1_000_000 },
+  // Voyage lite list prices. Rerank is priced on input tokens.
+  "voyage-4-lite": { input: 0.02 / 1_000_000, output: 0 },
+  "rerank-2.5-lite": { input: 0.02 / 1_000_000, output: 0 },
 };
 
 const FALLBACK_PRICE = USD_PER_TOKEN["gemini-3.1-flash-lite"]!;

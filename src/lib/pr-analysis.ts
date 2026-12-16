@@ -1,7 +1,9 @@
+import type { ReviewDepth } from "@/lib/plans";
+
 /**
- * Pure helpers for deep single-PR analysis (no network or DB access).
+ * Pure helpers for single-PR analysis (no network or DB access).
  * The router fetches GitHub + DB context, then calls these to build the
- * Gemini input and to normalise the model output.
+ * model input and to normalise the model output.
  */
 
 export type PatchFile = {
@@ -9,13 +11,27 @@ export type PatchFile = {
   patch?: string | null;
 };
 
-export type AnalysisDepth = "limited" | "full";
+export type AnalysisDepth = ReviewDepth;
 
 /** Total characters of diff text sent to the model, per depth. */
 export const PR_PATCH_BUDGET: Record<AnalysisDepth, number> = {
+  basic: 4_000,
   limited: 8_000,
   full: 24_000,
 };
+
+const DEPTH_RANK: Record<AnalysisDepth, number> = {
+  basic: 0,
+  limited: 1,
+  full: 2,
+};
+
+/** A richer cached review can satisfy a shallower request. The reverse cannot. */
+export function cacheSatisfies(cachedDepth: string, requested: AnalysisDepth) {
+  const cachedRank = DEPTH_RANK[cachedDepth as AnalysisDepth];
+  if (cachedRank == null) return false;
+  return cachedRank >= DEPTH_RANK[requested];
+}
 
 const PER_FILE_PATCH_CAP = 2_500;
 
@@ -34,6 +50,7 @@ export type PullRequestDeepInput = {
   missingTestFiles: string[];
   fileSummaries: Array<{ filename: string; summary: string }>;
   recentCommits: string[];
+  relatedFiles: Array<{ filename: string; summary: string; excerpt: string }>;
   allowedFiles: string[];
 };
 
@@ -158,15 +175,19 @@ export function buildPullRequestDeepInput(params: {
   modules: Array<{ name: string; keyFiles: string[] }>;
   fileSummaries: Array<{ filename: string; summary: string }>;
   recentCommits: string[];
+  relatedFiles?: Array<{ filename: string; summary: string; excerpt: string }>;
 }): PullRequestDeepInput {
   const filenames = params.files.map((file) => file.filename);
   const patch = buildPatchExcerpt(params.files, PR_PATCH_BUDGET[params.depth]);
   const isFull = params.depth === "full";
+  const relatedCap = params.depth === "full" ? 8 : params.depth === "limited" ? 6 : 4;
+  const relatedFiles = (params.relatedFiles ?? []).slice(0, relatedCap);
 
   const allowedFiles = new Set<string>([
     ...filenames,
     ...params.modules.flatMap((mod) => mod.keyFiles),
     ...params.fileSummaries.map((item) => item.filename),
+    ...relatedFiles.map((item) => item.filename),
   ]);
 
   return {
@@ -181,6 +202,7 @@ export function buildPullRequestDeepInput(params: {
     missingTestFiles: isFull ? findMissingTests(filenames) : [],
     fileSummaries: params.fileSummaries.slice(0, 30),
     recentCommits: isFull ? params.recentCommits.slice(0, 15) : [],
+    relatedFiles,
     allowedFiles: [...allowedFiles],
   };
 }
