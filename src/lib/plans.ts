@@ -79,8 +79,8 @@ export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
     crossProject: false,
     generalChat: true,
     codebaseQa: true,
-    /** Noticeably snappier than Free without matching Plus burst rate. */
-    indexDelayMs: 120,
+    /** Paid indexing runs without the Free pause between files. */
+    indexDelayMs: 0,
   },
   PRO: {
     id: "PRO",
@@ -99,7 +99,7 @@ export const PLAN_ENTITLEMENTS: Record<PlanTier, PlanEntitlements> = {
     crossProject: true,
     generalChat: true,
     codebaseQa: true,
-    indexDelayMs: 40,
+    indexDelayMs: 0,
   },
 };
 

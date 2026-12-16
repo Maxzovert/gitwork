@@ -208,11 +208,11 @@ export function CreateProjectDialog({
               return [{ ...project, role: "OWNER" as const }, ...list];
             });
           }
-          void utils.project.getProjects.invalidate();
           reset();
           setStep(1);
           onOpenChange(false);
           router.replace("/dashboard");
+          void utils.project.getProjects.invalidate();
         },
         onError: (error) => {
           toast.error(getFriendlyGitHubError(error.message));

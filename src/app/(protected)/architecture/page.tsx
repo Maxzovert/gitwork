@@ -1,9 +1,8 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
   Boxes,
   ChevronRight,
   Database,
@@ -24,6 +23,13 @@ import { EmptyState } from "@/components/empty-state";
 import { PlanFeatureGate } from "@/components/plan-feature-gate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ProcessingWaitHint } from "@/components/processing-wait-hint";
 import useProjects from "@/hooks/use-projects";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
@@ -88,6 +94,31 @@ function Card({
   );
 }
 
+type ArchitectureExplain =
+  | {
+      kind: "module";
+      name: string;
+      role: string;
+      keyFiles: string[];
+    }
+  | {
+      kind: "dependency";
+      from: string;
+      to: string;
+      note: string;
+    };
+
+function Term({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-ink text-xs font-semibold tracking-[0.06em] uppercase">
+        {label}
+      </p>
+      <div className="text-slate text-sm leading-relaxed">{children}</div>
+    </div>
+  );
+}
+
 function moduleIcon(name: string) {
   const key = name.toLowerCase();
   if (key.includes("auth") || key.includes("security")) return Shield;
@@ -148,6 +179,7 @@ export default function ArchitecturePage() {
     });
 
   const architecture = query.data?.architecture;
+  const [explain, setExplain] = useState<ArchitectureExplain | null>(null);
   const depthLabel = useMemo(() => {
     if (entitlements.architecture === true) return "Full";
     if (entitlements.architecture === "limited") return "Limited";
@@ -296,10 +328,21 @@ export default function ArchitecturePage() {
                                 {mod.name}
                               </h3>
                             </div>
-                            <ChevronRight
-                              className="text-slate mt-1 size-4 shrink-0 opacity-50 transition-opacity group-hover:opacity-100"
-                              aria-hidden
-                            />
+                            <button
+                              type="button"
+                              aria-label={`Explain ${mod.name}`}
+                              className="text-slate hover:text-ink mt-0.5 shrink-0 rounded-md p-1 opacity-70 transition-opacity group-hover:opacity-100"
+                              onClick={() =>
+                                setExplain({
+                                  kind: "module",
+                                  name: mod.name,
+                                  role: mod.role,
+                                  keyFiles: mod.keyFiles ?? [],
+                                })
+                              }
+                            >
+                              <ChevronRight className="size-4" />
+                            </button>
                           </div>
                           <p className="text-slate mt-2.5 text-sm leading-relaxed">
                             {mod.role}
@@ -339,30 +382,43 @@ export default function ArchitecturePage() {
 
               <section className="space-y-3">
                 <SectionTitle icon={Network}>Dependencies</SectionTitle>
+                <p className="text-slate text-sm">
+                  Each line is one module that uses another. Open the arrow
+                  to read what the two names mean.
+                </p>
                 <Card className="divide-dust divide-y p-0">
                   {architecture.dependencies?.length ? (
                     architecture.dependencies.map((dep, index) => (
                       <div
                         key={`${dep.from}-${dep.to}-${index}`}
-                        className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:gap-4"
+                        className="flex items-start gap-3 px-5 py-3.5"
                       >
-                        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:w-[min(100%,18rem)] sm:shrink-0">
-                          <span className="border-dust bg-ghost/70 text-ink rounded-full border px-2.5 py-0.5 text-xs font-medium">
-                            {dep.from}
-                          </span>
-                          <ArrowRight
-                            className="text-slate size-3.5 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="border-dust bg-ghost/70 text-ink rounded-full border px-2.5 py-0.5 text-xs font-medium">
-                            {dep.to}
-                          </span>
-                        </div>
-                        {dep.note ? (
-                          <p className="text-slate min-w-0 flex-1 text-sm">
-                            {dep.note}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-ink text-sm">
+                            <span className="font-semibold">{dep.from}</span>
+                            <span className="text-slate"> uses </span>
+                            <span className="font-semibold">{dep.to}</span>
                           </p>
-                        ) : null}
+                          <p className="text-slate mt-1 text-sm leading-relaxed">
+                            {dep.note ||
+                              "Why they connect was not written in this analysis."}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Explain how ${dep.from} uses ${dep.to}`}
+                          className="text-slate hover:text-ink mt-0.5 shrink-0 rounded-md p-1"
+                          onClick={() =>
+                            setExplain({
+                              kind: "dependency",
+                              from: dep.from,
+                              to: dep.to,
+                              note: dep.note,
+                            })
+                          }
+                        >
+                          <ChevronRight className="size-4" />
+                        </button>
                       </div>
                     ))
                   ) : (
@@ -527,6 +583,100 @@ export default function ArchitecturePage() {
           )}
         </>
       )}
+
+      <Dialog
+        open={explain !== null}
+        onOpenChange={(open) => {
+          if (!open) setExplain(null);
+        }}
+      >
+        <DialogContent className="max-h-[min(80vh,40rem)] overflow-y-auto">
+          {explain?.kind === "module" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{explain.name}</DialogTitle>
+                <DialogDescription>
+                  What the terms on this module mean.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4">
+                <Term label="Module">
+                  {explain.name} is one part of the repository, grouped by the
+                  job it does.
+                </Term>
+                <Term label="Role">
+                  {explain.role || "No role was written for this module."}
+                </Term>
+                <Term label="Key files">
+                  {explain.keyFiles.length ? (
+                    <ul className="space-y-1">
+                      {explain.keyFiles.map((file) => (
+                        <li key={file} className="font-mono text-[12px]">
+                          {file}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    "No key files were listed."
+                  )}
+                </Term>
+                <Term label="How it connects">
+                  {(() => {
+                    const links = (architecture?.dependencies ?? []).filter(
+                      (dep) =>
+                        dep.from === explain.name || dep.to === explain.name,
+                    );
+                    if (!links.length) {
+                      return "This module is not listed in a dependency yet.";
+                    }
+                    return (
+                      <ul className="space-y-2">
+                        {links.map((dep, index) => (
+                          <li key={`${dep.from}-${dep.to}-${index}`}>
+                            <span className="text-ink font-medium">
+                              {dep.from}
+                            </span>{" "}
+                            uses{" "}
+                            <span className="text-ink font-medium">
+                              {dep.to}
+                            </span>
+                            {dep.note ? `. ${dep.note}` : "."}
+                          </li>
+                        ))}
+                      </ul>
+                    );
+                  })()}
+                </Term>
+              </div>
+            </>
+          ) : explain?.kind === "dependency" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {explain.from} uses {explain.to}
+                </DialogTitle>
+                <DialogDescription>
+                  What this dependency means.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4">
+                <Term label="Uses">
+                  The first name is the module that needs the second.{" "}
+                  {explain.from} calls into or is built on {explain.to}.
+                </Term>
+                <Term label={explain.from}>
+                  The module that depends on the other one.
+                </Term>
+                <Term label={explain.to}>The module it relies on.</Term>
+                <Term label="Why">
+                  {explain.note ||
+                    "The analysis did not add a reason for this link."}
+                </Term>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

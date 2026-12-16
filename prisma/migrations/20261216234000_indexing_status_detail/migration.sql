@@ -1,0 +1,1 @@
+ALTER TABLE "IndexingJob" ADD COLUMN IF NOT EXISTS "statusDetail" TEXT;
