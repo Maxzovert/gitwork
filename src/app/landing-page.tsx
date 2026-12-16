@@ -747,7 +747,7 @@ export default function LandingPage() {
           </p>
         </div>
         <div className="mt-10">
-          <PlanComparisonTable variant="public" />
+          <PlanComparisonTable variant="public" layout="cards" preview />
         </div>
       </section>
 

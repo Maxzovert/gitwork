@@ -33,7 +33,10 @@ export default function IndexingPanel({ className }: { className?: string }) {
     { projectId: project?.id ?? "" },
     {
       enabled: Boolean(project?.id),
-      refetchInterval: 3000,
+      refetchInterval: (query) => {
+        const status = query.state.data?.job?.status;
+        return status === "QUEUED" || status === "PROCESSING" ? 1000 : false;
+      },
     },
   );
   const branches = api.project.getBranches.useQuery(
@@ -199,7 +202,10 @@ export default function IndexingPanel({ className }: { className?: string }) {
             <Button
               type="button"
               variant="outline"
-              className="border-signal text-signal h-11 rounded-xl px-4 font-semibold"
+              size="icon"
+              aria-label="Stop indexing"
+              title="Stop indexing"
+              className="border-signal text-signal size-11 rounded-xl"
               disabled={
                 membership.data?.role !== "OWNER" || cancelIndexing.isPending
               }
@@ -214,7 +220,6 @@ export default function IndexingPanel({ className }: { className?: string }) {
                   cancelIndexing.isPending && "animate-pulse",
                 )}
               />
-              {cancelIndexing.isPending ? "Stopping…" : "Stop indexing"}
             </Button>
           ) : null}
         </div>
@@ -263,6 +268,22 @@ export default function IndexingPanel({ className }: { className?: string }) {
 
       {job ? (
         <div className="relative mt-2.5 space-y-3">
+          {isIndexing ? (
+            <p
+              className="text-ink truncate text-sm font-medium"
+              title={
+                job.statusDetail ||
+                (job.status === "QUEUED"
+                  ? "Preparing index"
+                  : "Indexing repository")
+              }
+            >
+              {job.statusDetail ||
+                (job.status === "QUEUED"
+                  ? "Preparing index"
+                  : "Indexing repository")}
+            </p>
+          ) : null}
           <div className="bg-ghost h-2.5 overflow-hidden rounded-full">
             <div
               className="bg-ink h-full transition-all"

@@ -98,7 +98,7 @@ Good:
 
 Diff:
 \`\`\`diff
-${diff}
+${diff.slice(0, 7000)}
 \`\`\`
 `,
       ]),

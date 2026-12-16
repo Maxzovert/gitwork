@@ -57,6 +57,19 @@ async function pauseBetweenIndexFiles(projectId?: string | null) {
   if (ms > 0) await sleep(ms);
 }
 
+function activityLabel(verb: "Fetching" | "Indexing", names: string[]) {
+  const first = names[0] ?? "files";
+  if (names.length <= 1) return `${verb} ${first}`;
+  return `${verb} ${first} and ${names.length - 1} more`;
+}
+
+async function indexingPace(projectId: string) {
+  const plan = await resolveProjectOwnerPlan(projectId);
+  const delayMs = getPlanEntitlements(plan).indexDelayMs;
+  const concurrency = plan === "PRO" ? 4 : plan === "BASIC" ? 3 : 1;
+  return { delayMs, concurrency };
+}
+
 const IGNORE_PATHS = [
   "node_modules",
   "dist",
@@ -90,7 +103,7 @@ const IGNORE_PATHS = [
 ];
 
 const isSourceExtension = (path: string) =>
-  /\.(ts|tsx|js|jsx|py|go|rs|java|kt|cs|rb|php|c|cpp|h|hpp|vue|svelte)$/i.test(
+  /\.(ts|tsx|js|jsx|py|go|rs|java|kt|cs|rb|php|c|cpp|h|hpp|vue|svelte|prisma|sql|graphql|gql)$/i.test(
     path,
   );
 
@@ -154,6 +167,8 @@ const pickFilesToIndex = (docs: Document[], maxFiles = MAX_FILES_TO_INDEX) => {
       ) {
         score -= 40;
       }
+      if (/\.(prisma|graphql|gql)$/i.test(path)) score -= 70;
+      if (/\.sql$/i.test(path) && /schema/i.test(path)) score -= 40;
       return { doc, path, score };
     })
     .filter(({ score }) => score < 1000)
@@ -401,6 +416,7 @@ async function updateJobProgress(
     removedFiles?: number;
     status?: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
     errorMessage?: string | null;
+    statusDetail?: string | null;
     finishedAt?: Date | null;
     commitSha?: string | null;
     baseSha?: string | null;
@@ -605,6 +621,11 @@ export async function runIndexingJob(
   if (!started) return;
 
   try {
+    const fetching = await updateJobProgress(jobId, {
+      statusDetail: "Fetching repository",
+    });
+    if (!fetching) return;
+
     const [docs, commitSha, existingRows] = await Promise.all([
       loadGithubRepo(githubUrl, branch, githubToken),
       getBranchHeadSha(githubUrl, branch, githubToken),
@@ -644,40 +665,54 @@ export async function runIndexingJob(
     let failedFiles = 0;
     let modifiedFiles = 0;
     const provider = await ensureProjectEmbeddingProvider(projectId);
+    const pace = await indexingPace(projectId);
 
-    for (let index = 0; index < filesToIndex.length; index++) {
+    for (let index = 0; index < filesToIndex.length; ) {
       if (!(await indexingJobIsOpen(jobId))) return;
-      const doc = filesToIndex[index]!;
-      const filename = String(doc.metadata.source ?? "unknown");
-      const sourcecode = String(doc.pageContent ?? "");
-      const contentHash = hashContent(sourcecode);
-      const existing = existingByFilename.get(filename);
+      const batch = filesToIndex.slice(index, index + pace.concurrency);
+      const names = batch.map((doc) => String(doc.metadata.source ?? "unknown"));
+      const marked = await updateJobProgress(jobId, {
+        statusDetail: activityLabel("Indexing", names),
+      });
+      if (!marked) return;
 
-      try {
-        if (existing?.contentHash !== contentHash) {
-          await processFileForIndexing({
-            projectId,
-            branch,
-            doc,
-            provider,
-          });
-          modifiedFiles++;
-        }
-      } catch (error) {
-        failedFiles++;
-        console.error(`Skipping ${filename} due to indexing error:`, error);
-      }
+      await Promise.all(
+        batch.map(async (doc) => {
+          const filename = String(doc.metadata.source ?? "unknown");
+          const sourcecode = String(doc.pageContent ?? "");
+          const contentHash = hashContent(sourcecode);
+          const existing = existingByFilename.get(filename);
 
-      processedFiles++;
+          try {
+            if (existing?.contentHash !== contentHash) {
+              await processFileForIndexing({
+                projectId,
+                branch,
+                doc,
+                provider,
+              });
+              modifiedFiles++;
+            }
+          } catch (error) {
+            failedFiles++;
+            console.error(`Skipping ${filename} due to indexing error:`, error);
+          }
+
+          processedFiles++;
+        }),
+      );
+
       const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
         modifiedFiles,
+        statusDetail: activityLabel("Indexing", names),
       });
       if (!stillOpen) return;
 
-      if (index < filesToIndex.length - 1) {
-        await pauseBetweenIndexFiles(projectId);
+      index += batch.length;
+      if (pace.delayMs > 0 && index < filesToIndex.length) {
+        await sleep(pace.delayMs);
       }
     }
 
@@ -717,6 +752,7 @@ export async function runIndexingJob(
         failedFiles > 0
           ? `${failedFiles} file(s) failed during indexing`
           : null,
+      statusDetail: null,
       commitSha,
     });
 
@@ -735,6 +771,7 @@ export async function runIndexingJob(
       status: "FAILED",
       finishedAt: new Date(),
       errorMessage: error instanceof Error ? error.message : String(error),
+      statusDetail: null,
     });
   }
 }
@@ -757,6 +794,7 @@ export async function runIncrementalIndexingJob(
     errorMessage: null,
     baseSha,
     commitSha: headSha,
+    statusDetail: "Fetching changes",
   });
   if (!started) return;
 
@@ -794,6 +832,7 @@ export async function runIncrementalIndexingJob(
         processedFiles: 0,
         finishedAt: new Date(),
         commitSha: headSha,
+        statusDetail: null,
       });
       return;
     }
@@ -871,59 +910,86 @@ export async function runIncrementalIndexingJob(
       });
     }
 
-    const contents = await fetchFileContentsAtRef({
-      githubUrl,
-      ref: headSha,
-      paths: pathsToFetch,
-      githubToken,
-    });
-
     let processedFiles = 0;
     let failedFiles = 0;
     let modifiedFiles = 0;
     let addedFiles = 0;
     const provider = await ensureProjectEmbeddingProvider(projectId);
+    const pace = await indexingPace(projectId);
 
-    for (let index = 0; index < pathsToFetch.length; index++) {
+    for (let index = 0; index < pathsToFetch.length; ) {
       if (!(await indexingJobIsOpen(jobId))) return;
-      const filename = pathsToFetch[index]!;
-      const file = contents.get(filename);
-      if (!file) {
-        failedFiles++;
-        processedFiles++;
-        continue;
-      }
+      const batch = pathsToFetch.slice(index, index + pace.concurrency);
+      const fetching = await updateJobProgress(jobId, {
+        statusDetail: activityLabel("Fetching", batch),
+      });
+      if (!fetching) return;
 
-      const contentHash = hashContent(file.content);
-      const existing = existingByFilename.get(filename);
-      const isNew = !existing;
-
-      try {
-        if (existing?.contentHash !== contentHash) {
-          const doc = new Document({
-            pageContent: file.content,
-            metadata: { source: filename, sha: file.sha },
+      const fetched = await Promise.all(
+        batch.map(async (filename) => {
+          const map = await fetchFileContentsAtRef({
+            githubUrl,
+            ref: headSha,
+            paths: [filename],
+            githubToken,
           });
-          await processFileForIndexing({ projectId, branch, doc, provider });
-          if (isNew) addedFiles++;
-          else modifiedFiles++;
-        }
-      } catch (error) {
-        failedFiles++;
-        console.error(`Incremental skip ${filename}:`, error);
-      }
+          return { filename, file: map.get(filename) ?? null };
+        }),
+      );
 
-      processedFiles++;
+      const indexing = await updateJobProgress(jobId, {
+        statusDetail: activityLabel("Indexing", batch),
+      });
+      if (!indexing) return;
+
+      await Promise.all(
+        fetched.map(async ({ filename, file }) => {
+          if (!file) {
+            failedFiles++;
+            processedFiles++;
+            return;
+          }
+
+          const contentHash = hashContent(file.content);
+          const existing = existingByFilename.get(filename);
+          const isNew = !existing;
+
+          try {
+            if (existing?.contentHash !== contentHash) {
+              const doc = new Document({
+                pageContent: file.content,
+                metadata: { source: filename, sha: file.sha },
+              });
+              await processFileForIndexing({
+                projectId,
+                branch,
+                doc,
+                provider,
+              });
+              if (isNew) addedFiles++;
+              else modifiedFiles++;
+            }
+          } catch (error) {
+            failedFiles++;
+            console.error(`Incremental skip ${filename}:`, error);
+          }
+
+          processedFiles++;
+        }),
+      );
+
       const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
         failedFiles,
         addedFiles,
         modifiedFiles,
+        statusDetail: activityLabel("Indexing", batch),
       });
       if (!stillOpen) return;
 
-      if (index < pathsToFetch.length - 1) {
-        await pauseBetweenIndexFiles(projectId);
+      index += batch.length;
+      if (pace.delayMs > 0 && index < pathsToFetch.length) {
+        await sleep(pace.delayMs);
       }
     }
 
@@ -950,6 +1016,7 @@ export async function runIncrementalIndexingJob(
         failedFiles > 0
           ? `${failedFiles} file(s) failed during incremental indexing`
           : null,
+      statusDetail: null,
       commitSha: headSha,
       baseSha,
     });
@@ -969,6 +1036,7 @@ export async function runIncrementalIndexingJob(
       status: "FAILED",
       finishedAt: new Date(),
       errorMessage: error instanceof Error ? error.message : String(error),
+      statusDetail: null,
     });
   }
 }

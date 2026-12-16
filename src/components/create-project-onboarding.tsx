@@ -446,8 +446,8 @@ export function CreateProjectOnboarding() {
               return [{ ...project, role: "OWNER" as const }, ...list];
             });
           }
-          void utils.project.getProjects.invalidate();
           router.replace("/dashboard");
+          void utils.project.getProjects.invalidate();
         },
         onError: (error) => {
           toast.error(getFriendlyGitHubError(error.message));

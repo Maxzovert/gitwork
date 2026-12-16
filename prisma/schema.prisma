@@ -537,6 +537,7 @@ model IndexingJob {
     modifiedFiles  Int               @default(0)
     removedFiles   Int               @default(0)
     errorMessage   String?
+    statusDetail   String?
     commitSha      String?
     baseSha        String?
 

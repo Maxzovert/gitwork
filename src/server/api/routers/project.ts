@@ -170,22 +170,36 @@ export const projectRouter = createTRPCRouter({
         },
       });
 
-      // Run AI work in the background so create succeeds even if Gemini quota is hit
-      void startIndexingJob({
-        projectId: project.id,
-        githubUrl,
-        branch: input.branch,
-        githubToken,
-        triggeredByUserId: ctx.user.userId!,
-      }).catch((error) =>
-        console.error("Background repo indexing failed:", error),
-      );
-      void pullCommits(project.id, githubToken).catch((error) =>
-        console.error("Background commit pull failed:", error),
-      );
-      void registerProjectWebhook(project.id, githubToken).catch(
-        (error) => console.error("Background webhook registration failed:", error),
-      );
+      const projectId = project.id;
+      const userId = ctx.user.userId!;
+      const branch = input.branch;
+      const startBackgroundWork = () =>
+        Promise.allSettled([
+          startIndexingJob({
+            projectId,
+            githubUrl,
+            branch,
+            githubToken,
+            triggeredByUserId: userId,
+          }).catch((error) =>
+            console.error("Background repo indexing failed:", error),
+          ),
+          pullCommits(projectId, githubToken).catch((error) =>
+            console.error("Background commit pull failed:", error),
+          ),
+          registerProjectWebhook(projectId, githubToken).catch((error) =>
+            console.error("Background webhook registration failed:", error),
+          ),
+        ]);
+
+      // Return before GitHub branch lookup so the dashboard redirect is not held.
+      try {
+        const { after } = await import("next/server");
+        after(() => startBackgroundWork());
+      } catch (error) {
+        console.warn("after() unavailable, starting project work in-process", error);
+        void startBackgroundWork();
+      }
 
       return project;
     }),

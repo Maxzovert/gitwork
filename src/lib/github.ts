@@ -165,6 +165,34 @@ export async function summarizeProjectCommit(
   return { summary, cached: false as const };
 }
 
+const COMMIT_DIFF_BUDGET = 7_000;
+const COMMIT_PATCH_CAP = 900;
+
+function compactCommitDiff(
+  files: Array<{
+    filename?: string;
+    status?: string;
+    patch?: string | null;
+  }>,
+) {
+  if (!files.length) return "";
+  const parts: string[] = [];
+  let used = 0;
+  for (const file of files) {
+    const name = file.filename || "unknown";
+    const status = file.status || "modified";
+    const patch = (file.patch ?? "").slice(0, COMMIT_PATCH_CAP);
+    const block = patch ? `${status} ${name}\n${patch}` : `${status} ${name}`;
+    if (used > 0 && used + block.length > COMMIT_DIFF_BUDGET) {
+      parts.push(`… ${files.length - parts.length} more files omitted`);
+      break;
+    }
+    parts.push(block);
+    used += block.length + 2;
+  }
+  return parts.join("\n\n");
+}
+
 export async function summariesCommits(
   githubUrl: string,
   commitHash: string,
@@ -180,13 +208,7 @@ export async function summariesCommits(
       ref: commitHash,
     });
 
-    const diff =
-      data.files
-        ?.map(
-          (file) =>
-            `diff --git a/${file.filename} b/${file.filename}\n${file.patch || ""}`,
-        )
-        .join("\n") || "";
+    const diff = compactCommitDiff(data.files ?? []);
 
     if (!diff) {
       console.error(`No diff found for commit ${commitHash}`);

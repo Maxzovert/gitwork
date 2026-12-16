@@ -131,6 +131,19 @@ export function getPlanTableRows(
   });
 }
 
+/**
+ * Rows shown on the landing comparison before "More".
+ * Order follows PLAN_TABLE_ROWS. The full matrix stays on /pricing.
+ */
+export const PLAN_TABLE_PREVIEW_FEATURES = [
+  "AI credits",
+  "Processing speed",
+  "Files / project",
+  "Codebase Q&A",
+  "Meetings",
+  "Seats",
+] as const;
+
 /** Feature comparison rows matching the product strategy table. */
 export const PLAN_TABLE_ROWS: PlanTableRow[] = [
   {
