@@ -22,6 +22,7 @@ export type PlanColumn = {
   priceLabel: string;
   cadence: string;
   highlight: boolean;
+  popular: boolean;
   tagline: string;
   ctaLabel: string;
   ctaHref: string;
@@ -39,7 +40,8 @@ export function getPlanColumns(
       label: ent.label,
       priceLabel: price.priceLabel,
       cadence: price.cadence,
-      highlight: id === "PRO",
+      highlight: id === "BASIC",
+      popular: id === "BASIC",
       tagline:
         id === "FREE"
           ? "Explore your codebase"

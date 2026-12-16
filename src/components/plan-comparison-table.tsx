@@ -44,6 +44,19 @@ type PlanComparisonTableProps = {
   preview?: boolean;
 };
 
+function PopularBadge({ onDark }: { onDark: boolean }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-[0.08em] uppercase",
+        onDark ? "bg-[#f3f0ee] text-[#141413]" : "bg-[#141413] text-[#f3f0ee]",
+      )}
+    >
+      Popular
+    </span>
+  );
+}
+
 function BillingIntervalToggle({
   interval,
   onChange,
@@ -126,7 +139,10 @@ export function PlanComparisonTable({
     return (
       <div className={cn("w-full", className)}>
         <BillingIntervalToggle interval={interval} onChange={setInterval} />
-        <div className={cn("grid gap-4 sm:grid-cols-3", preview && "lg:gap-5")}>
+        <div
+          data-plan-grid={preview ? "" : undefined}
+          className={cn("grid gap-4 sm:grid-cols-3", preview && "lg:gap-5")}
+        >
           {columns.map((col) => {
             const isCurrent = normalized === col.id;
             const highlights = planCardHighlights(col.id, interval);
@@ -134,22 +150,24 @@ export function PlanComparisonTable({
             return (
               <div
                 key={col.id}
+                data-plan-card={preview ? col.id : undefined}
                 className={cn(
                   "flex flex-col border",
                   preview ? "rounded-[28px] p-6 sm:p-7" : "rounded-2xl p-4",
                   col.highlight
-                    ? "border-[#141413] bg-[#141413] text-[#f3f0ee]"
+                    ? "border-[#141413] bg-[#141413] text-[#f3f0ee] shadow-[0_18px_40px_rgba(20,20,19,0.16)]"
                     : "border-[#d1cdc7] bg-white text-[#141413]",
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
                   <p
                     className={cn(
-                      "font-semibold tracking-[-0.02em]",
+                      "inline-flex flex-wrap items-center gap-2 font-semibold tracking-[-0.02em]",
                       preview ? "text-base" : "text-sm",
                     )}
                   >
                     {col.label}
+                    {col.popular ? <PopularBadge onDark={col.highlight} /> : null}
                   </p>
                   {isCurrent ? (
                     <span
@@ -353,6 +371,7 @@ export function PlanComparisonTable({
                     <div className="flex flex-col gap-1">
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span>{col.label}</span>
+                        {col.popular ? <PopularBadge onDark={col.highlight} /> : null}
                         {isCurrent ? (
                           <span
                             className={cn(

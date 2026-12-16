@@ -18,6 +18,7 @@ import {
   prefersReducedMotion,
 } from "@/components/landing/use-landing-motion";
 import { PlanComparisonTable } from "@/components/plan-comparison-table";
+import { Skiper104 } from "@/components/ui/skiper-ui/skiper104";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -326,39 +327,39 @@ export default function LandingPage() {
         stagger: 0.08,
         y: 24,
       });
-      onceReveal("[data-step]", "[data-steps]", {
-        start: "top 75%",
-        stagger: 0.1,
-        y: 24,
-      });
-
-      gsap.from("[data-step-line]", {
-        scaleX: 0,
-        duration: 1.1,
-        ease: "power3.out",
-        transformOrigin: "left center",
-        scrollTrigger: {
-          trigger: "[data-steps]",
-          start: "top 75%",
-          toggleActions: "play none none none",
-        },
-      });
-      gsap.to("[data-step-num]", {
-        color: "#141413",
-        duration: 0.45,
-        stagger: 0.12,
-        ease: "power2.out",
-        scrollTrigger: {
-          trigger: "[data-steps]",
-          start: "top 75%",
-          toggleActions: "play none none none",
-        },
-      });
-
       onceReveal("[data-cta-block] > *", "[data-cta-block]", {
         stagger: 0.1,
         y: 28,
       });
+
+      const planGrid = root.current?.querySelector<HTMLElement>("[data-plan-grid]");
+      if (planGrid) {
+        gsap.utils
+          .toArray<HTMLElement>("[data-plan-card]", planGrid)
+          .forEach((card) => {
+            const id = card.dataset.planCard;
+            gsap.fromTo(
+              card,
+              {
+                x: id === "FREE" ? -72 : id === "PRO" ? 72 : 0,
+                y: id === "BASIC" ? 72 : 0,
+                opacity: 0,
+              },
+              {
+                x: 0,
+                y: 0,
+                opacity: 1,
+                ease: "none",
+                scrollTrigger: {
+                  trigger: planGrid,
+                  start: "top 88%",
+                  end: "top 52%",
+                  scrub: 0.6,
+                },
+              },
+            );
+          });
+      }
 
       gsap.fromTo(
         "[data-footer-mark]",
@@ -381,7 +382,7 @@ export default function LandingPage() {
   return (
     <div
       ref={root}
-      className="relative overflow-x-hidden bg-[#f3f0ee] text-[#141413]"
+      className="relative overflow-x-clip bg-[#f3f0ee] text-[#141413]"
     >
       <div
         aria-hidden
@@ -686,46 +687,17 @@ export default function LandingPage() {
       <section
         id="how"
         data-steps
-        className="relative scroll-mt-28 bg-[#fcfbfa] px-6 py-20 sm:px-10 lg:px-12 lg:py-24"
+        className="relative scroll-mt-28 bg-[#fcfbfa] px-6 pt-16 pb-8 sm:px-10 lg:px-12 lg:pt-20 lg:pb-10"
       >
         <div className="relative z-10 mx-auto max-w-[1280px]">
           <Eyebrow>
             <span data-step>Get started</span>
           </Eyebrow>
-          <h2
-            data-step
-            className="font-display mt-4 max-w-2xl text-[36px] leading-[44px] tracking-[-0.02em]"
-          >
+          <h2 className="font-display mt-4 max-w-2xl text-[36px] leading-[44px] tracking-[-0.02em]">
             Four steps from signup to a useful workspace
           </h2>
-          <div className="relative mt-14">
-            <div
-              aria-hidden
-              className="pointer-events-none absolute top-[18px] right-[8%] left-[8%] hidden h-px bg-[#e4dfd9] lg:block"
-            >
-              <div
-                data-step-line
-                className="h-full origin-left bg-[#141413]"
-              />
-            </div>
-            <ol className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
-              {steps.map((step) => (
-                <li key={step.n} data-step className="relative">
-                  <span
-                    data-step-num
-                    className="font-display relative z-10 inline-block bg-[#fcfbfa] pr-3 text-[36px] tracking-[-0.02em] text-[#d1cdc7]"
-                  >
-                    {step.n}
-                  </span>
-                  <h3 className="font-display mt-4 text-2xl leading-[1.2] tracking-[-0.02em]">
-                    {step.title}
-                  </h3>
-                  <p className="mt-3 text-base leading-[1.4] font-[450] text-[#696969]">
-                    {step.body}
-                  </p>
-                </li>
-              ))}
-            </ol>
+          <div className="mt-6">
+            <Skiper104 items={steps} />
           </div>
         </div>
       </section>
