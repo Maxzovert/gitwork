@@ -176,7 +176,7 @@ export function LandingCubesSection() {
     >
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 [mask-image:linear-gradient(to_bottom,transparent,black_18%,black_100%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_18%,black_100%)]"
+        className="pointer-events-none absolute inset-0 [mask-image:linear-gradient(to_bottom,transparent,black_28%,black_100%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_28%,black_100%)]"
       >
         <BackgroundCubesGrid
           cellSize={132}
@@ -191,7 +191,7 @@ export function LandingCubesSection() {
       </div>
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[18%] bg-gradient-to-t from-[#f3f0ee] to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[28%] bg-gradient-to-b from-[#f3f0ee] to-transparent"
       />
 
       <div className="relative z-10 mx-auto flex min-h-[520px] max-w-4xl flex-col items-center justify-center px-6 py-16 text-center sm:px-10">

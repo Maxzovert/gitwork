@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { DotPattern } from "@/components/ui/dot-pattern";
 import { HeroVideoDialog } from "@/components/ui/hero-video-dialog";
 import { GitworkLogo } from "@/components/gitwork-logo";
 import { LandingCubesSection } from "@/components/landing-cubes-section";
@@ -19,6 +20,8 @@ import {
 } from "@/components/landing/use-landing-motion";
 import { PlanComparisonTable } from "@/components/plan-comparison-table";
 import { Skiper104 } from "@/components/ui/skiper-ui/skiper104";
+import GhostFibers from "@/components/ui/ghost-fibers";
+import TextLoop from "@/components/ui/text-loop";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -389,7 +392,7 @@ export default function LandingPage() {
         className="pointer-events-none absolute inset-0"
         style={{
           backgroundImage:
-            "radial-gradient(ellipse 70% 50% at 12% 18%, rgba(207,69,0,0.07), transparent 55%), radial-gradient(ellipse 55% 45% at 88% 82%, rgba(56,96,190,0.06), transparent 50%)",
+            "radial-gradient(ellipse 55% 45% at 88% 82%, rgba(56,96,190,0.06), transparent 50%)",
         }}
       />
 
@@ -470,10 +473,19 @@ export default function LandingPage() {
         </div>
       ) : null}
 
+      {/* Hero and demo share one dot field. It fades out into Powered by. */}
+      <div className="relative">
+        <DotPattern
+          width={22}
+          height={22}
+          cr={1.15}
+          className="text-[#141413]/[0.28] [mask-image:linear-gradient(to_bottom,transparent,rgba(0,0,0,0.42)_18%,rgba(0,0,0,0.42)_36%,black_52%,black_92%,transparent)]"
+        />
+
       {/* Hero */}
       <section
         data-hero
-        className="relative mx-auto max-w-[880px] px-6 pt-32 pb-8 text-center sm:px-10 sm:pt-40 sm:pb-12"
+        className="relative z-10 mx-auto max-w-[880px] px-6 pt-32 pb-8 text-center sm:px-10 sm:pt-40 sm:pb-12"
       >
         <div data-hero-kicker className="flex justify-center">
           <Eyebrow>For builders</Eyebrow>
@@ -511,13 +523,9 @@ export default function LandingPage() {
       <section
         id="demo"
         data-demo
-        className="relative mx-auto max-w-[1280px] scroll-mt-28 px-6 pb-8 sm:px-10 lg:px-12"
+        className="relative z-10 mx-auto max-w-[1280px] scroll-mt-28 px-6 pb-8 sm:px-10 lg:px-12"
       >
         <div data-demo-frame className="relative origin-center">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute -inset-6 -z-10 rounded-[48px] bg-[radial-gradient(ellipse_at_center,rgba(207,69,0,0.14),transparent_70%)] sm:-inset-10"
-          />
           <HeroVideoDialog
             animationStyle="from-center"
             videoSrc={HERO_DEMO_VIDEO}
@@ -527,9 +535,47 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <PoweredByStrip />
+      </div>
 
-      <LandingCubesSection />
+      <div className="relative">
+        <DotPattern
+          width={22}
+          height={22}
+          cr={1.15}
+          className="text-[#141413]/[0.2] [mask-image:linear-gradient(to_bottom,rgba(0,0,0,0.55),rgba(0,0,0,0.22)_48%,transparent)]"
+        />
+        <div className="relative z-10">
+          <PoweredByStrip />
+        </div>
+      </div>
+
+      <div className="overflow-hidden">
+        <TextLoop
+          text="gitwork"
+          shape="wave"
+          speed={90}
+          direction="forward"
+          separator="✦"
+          curviness={26}
+          tilt={0}
+          fontSize={46}
+          fontWeight={800}
+          letterSpacing={2}
+          uppercase
+          color="#f3f0ee"
+          ribbon
+          ribbonColor="#ffd0b5"
+          ribbonWidth={86}
+          edgeFade={0}
+          cross={false}
+          crossAngle={16}
+          draggable={false}
+          scrollBoost={0}
+          outline={false}
+          pauseOnHover
+          className="font-display -my-[236px]"
+        />
+      </div>
 
       <LandingPromoSection />
 
@@ -537,8 +583,24 @@ export default function LandingPage() {
       <section
         id="services"
         data-constellation
-        className="relative scroll-mt-28 overflow-hidden bg-[#fcfbfa] py-28 sm:py-36"
+        className="relative scroll-mt-28 overflow-hidden bg-[#f3f0ee] pt-2 pb-28 sm:pt-4 sm:pb-36"
       >
+        <div className="pointer-events-none absolute inset-0 z-0">
+          <GhostFibers
+            glowColor="#ffc4a8"
+            layers={3}
+            twist={1.2}
+            threads={72}
+            fiberStyle="dots"
+            depthOfField={0.85}
+            hoverEffect="focus"
+            intro
+            mouseInteraction
+            lineColor="#f0a57a"
+            secondaryColor="#ffd4c2"
+            lightMode
+          />
+        </div>
         <LandingFloat
           src="/decorative/code-braces.svg"
           kind="svg"
@@ -641,6 +703,8 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+
+      <LandingCubesSection />
 
       <section
         data-capabilities
