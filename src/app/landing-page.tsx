@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 import { DotPattern } from "@/components/ui/dot-pattern";
 import { HeroVideoDialog } from "@/components/ui/hero-video-dialog";
 import { GitworkLogo } from "@/components/gitwork-logo";
@@ -191,7 +192,10 @@ function InkButton({
   return (
     <Link
       href={href}
-      className={`inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-[#141413] bg-[#141413] px-6 py-1.5 text-base font-medium tracking-[-0.02em] text-[#f3f0ee] transition-transform active:scale-[0.98] ${className}`}
+      className={cn(
+        "inline-flex items-center justify-center rounded-[20px] border-[1.5px] border-[#141413] bg-[#141413] px-6 py-1.5 text-base font-medium tracking-[-0.02em] text-[#f3f0ee] transition-transform active:scale-[0.98]",
+        className,
+      )}
     >
       {children}
     </Link>
@@ -495,7 +499,7 @@ export default function LandingPage() {
             <span data-hero-line className="block">
               Understand your GitHub
               <br />
-              <span className="whitespace-nowrap">repos with clarity</span>
+              <span className="sm:whitespace-nowrap">repos with clarity</span>
             </span>
           </span>
         </h1>
@@ -549,7 +553,7 @@ export default function LandingPage() {
         </div>
       </div>
 
-      <div className="overflow-hidden">
+      <div className="relative z-20 overflow-hidden">
         <TextLoop
           text="gitwork"
           shape="wave"
@@ -573,7 +577,7 @@ export default function LandingPage() {
           scrollBoost={0}
           outline={false}
           pauseOnHover
-          className="font-display -my-[236px]"
+          className="font-display relative z-20 -my-[calc(100%*(520-176)/2400)]"
         />
       </div>
 
@@ -634,7 +638,7 @@ export default function LandingPage() {
 
           <div
             data-stage
-            className="relative mt-24 flex flex-col items-center gap-28 lg:mt-20 lg:block lg:min-h-[900px]"
+            className="relative mt-16 flex flex-col items-center gap-16 sm:mt-24 sm:gap-20 lg:mt-20 lg:block lg:min-h-[900px] lg:gap-28"
           >
             {/* Orbits: z-0 under portraits; drawn on scroll */}
             <svg

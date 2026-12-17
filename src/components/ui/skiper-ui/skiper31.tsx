@@ -2,7 +2,7 @@
 
 import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
 import ReactLenis from "lenis/react";
-import React, { useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -57,26 +57,28 @@ const CharacterV2 = ({
   className,
 }: CharacterProps) => {
   const reduceMotion = useReducedMotion();
+  const [compact, setCompact] = useState(false);
   const distanceFromCenter = index - centerIndex;
 
-  const x = useTransform(
-    scrollYProgress,
-    [0, 1],
-    [distanceFromCenter * 50, 0],
-  );
-  const rotate = useTransform(
-    scrollYProgress,
-    [0, 1],
-    [distanceFromCenter * 50, 0],
-  );
-  const scale = useTransform(scrollYProgress, [0, 1], [0.75, 1]);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const apply = () => setCompact(media.matches);
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
+
+  const travel = compact ? 0 : distanceFromCenter * 50;
+  const x = useTransform(scrollYProgress, [0, 1], [travel, 0]);
+  const rotate = useTransform(scrollYProgress, [0, 1], [travel, 0]);
+  const scale = useTransform(scrollYProgress, [0, 1], [compact ? 1 : 0.75, 1]);
   const settled = { x: 0, y: 0, rotate: 0, scale: 1 };
 
   return (
     <motion.div
-      className="flex size-16 items-center justify-center rounded-2xl bg-[#f4f1ec] shadow-[0_8px_24px_rgba(20,20,19,0.08)]"
+      className="flex size-11 items-center justify-center rounded-2xl bg-[#f4f1ec] shadow-[0_8px_24px_rgba(20,20,19,0.08)] md:size-16"
       style={
-        reduceMotion
+        reduceMotion || compact
           ? settled
           : {
               x,
@@ -90,7 +92,7 @@ const CharacterV2 = ({
       <img
         src={char}
         alt={alt}
-        className={cn("size-12 object-contain", className)}
+        className={cn("size-8 object-contain md:size-12", className)}
       />
     </motion.div>
   );

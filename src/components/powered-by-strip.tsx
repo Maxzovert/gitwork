@@ -34,7 +34,7 @@ export function PoweredByStrip() {
         Powered by
       </p>
       <div ref={rowRef} className="mt-10">
-        <ul className="flex flex-nowrap items-center justify-center gap-4 px-6 sm:gap-5">
+        <ul className="mx-auto flex w-[12.875rem] flex-wrap items-center justify-center gap-2.5 md:w-auto md:flex-nowrap md:gap-5 md:px-6">
           {brands.map((brand, index) => (
             <li key={brand.name} className="flex shrink-0 items-center justify-center">
               <CharacterV2

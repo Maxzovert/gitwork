@@ -40,26 +40,13 @@ export function Skiper104({ items }: Skiper104Props) {
   }, []);
 
   if (reduce) {
-    return (
-      <div className="mx-auto grid max-w-6xl gap-10 sm:grid-cols-2 lg:grid-cols-4">
-        {items.map((item) => (
-          <article key={item.n}>
-            <StepPanel item={item} />
-            <p className="mt-5 inline-flex size-8 items-center justify-center bg-[#cf4500] text-sm font-semibold text-white">
-              {Number(item.n)}
-            </p>
-            <h3 className="font-display mt-4 text-2xl leading-[1.2] tracking-[-0.03em]">
-              {item.title}
-            </h3>
-            <p className="mt-3 text-sm leading-[1.5] text-[#696969]">{item.body}</p>
-          </article>
-        ))}
-      </div>
-    );
+    return <StaticSteps items={items} />;
   }
 
   return (
-    <div ref={stage} className="relative h-[max(100vh,900px)] lg:h-[min(62vh,560px)]">
+    <>
+      <StaticSteps items={items} className="lg:hidden" />
+      <div ref={stage} className="relative hidden h-[min(62vh,560px)] lg:block">
       <div className="sticky top-24">
         <div className="relative mx-auto w-full max-w-6xl px-1">
           <motion.div
@@ -79,6 +66,32 @@ export function Skiper104({ items }: Skiper104Props) {
           </div>
         </div>
       </div>
+    </div>
+    </>
+  );
+}
+
+function StaticSteps({
+  items,
+  className = "",
+}: {
+  items: ScrollRevealCard[];
+  className?: string;
+}) {
+  return (
+    <div className={`mx-auto grid max-w-6xl gap-8 sm:grid-cols-2 sm:gap-10 lg:grid-cols-4 ${className}`}>
+      {items.map((item) => (
+        <article key={item.n}>
+          <StepPanel item={item} />
+          <p className="mt-5 inline-flex size-8 items-center justify-center bg-[#cf4500] text-sm font-semibold text-white">
+            {Number(item.n)}
+          </p>
+          <h3 className="font-display mt-4 text-xl leading-[1.2] tracking-[-0.03em] sm:text-2xl">
+            {item.title}
+          </h3>
+          <p className="mt-3 text-sm leading-[1.5] text-[#696969]">{item.body}</p>
+        </article>
+      ))}
     </div>
   );
 }

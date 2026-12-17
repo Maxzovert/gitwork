@@ -17,6 +17,7 @@ import {
 } from "@/lib/plan-comparison";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import PixelCard from "@/components/ui/pixel-card";
 
 const PREVIEW_FEATURES = new Set<string>(PLAN_TABLE_PREVIEW_FEATURES);
 
@@ -151,12 +152,40 @@ export function PlanComparisonTable({
               <div
                 key={col.id}
                 data-plan-card={preview ? col.id : undefined}
+                className="h-full"
+              >
+                <PixelCard
+                  colors={
+                    col.highlight
+                      ? ["#ffd4c2", "#f37338", "#f3f0ee"]
+                      : ["#18181b", "#52525b", "#a1a1aa"]
+                  }
+                  glowColor={col.highlight ? "#f37338" : "#71717a"}
+                  shape="square"
+                  origin="center"
+                  gap={5}
+                  pixelSize={2}
+                  speed={35}
+                  revealDuration={600}
+                  spotlight={0.5}
+                  glow={0.5}
+                  opacity={0.35}
+                  fade={0.7}
+                  trigger="hover"
+                  radius={preview ? 28 : 16}
+                  clickPulse
+                  intro
+                  theme={col.highlight ? "dark" : "light"}
+                  className={cn(
+                    "!h-full !w-full !place-items-stretch",
+                    col.highlight && "!bg-[#141413] !bg-none",
+                  )}
+                >
+              <div
                 className={cn(
-                  "flex flex-col border",
-                  preview ? "rounded-[28px] p-6 sm:p-7" : "rounded-2xl p-4",
-                  col.highlight
-                    ? "border-[#141413] bg-[#141413] text-[#f3f0ee] shadow-[0_18px_40px_rgba(20,20,19,0.16)]"
-                    : "border-[#d1cdc7] bg-white text-[#141413]",
+                  "flex h-full w-full flex-col text-left select-text",
+                  preview ? "p-6 sm:p-7" : "p-4",
+                  col.highlight ? "text-[#f3f0ee]" : "text-[#141413]",
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -301,6 +330,8 @@ export function PlanComparisonTable({
                     </Button>
                   )}
                 </div>
+              </div>
+                </PixelCard>
               </div>
             );
           })}
