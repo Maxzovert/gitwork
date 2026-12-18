@@ -3,6 +3,7 @@ import { GithubRepoLoader } from "@langchain/community/document_loaders/web/gith
 import dotenv from "dotenv";
 import { Document } from "@langchain/core/documents";
 import { extractCodeGraph } from "@/lib/code-graph";
+import { voyageEmbedMany } from "@/lib/ai/voyage";
 import {
   embedForProvider,
   ensureProjectEmbeddingProvider,
@@ -12,7 +13,7 @@ import {
 import type { EmbeddingProviderId } from "@/lib/embedding-provider";
 import { refundIndexChargeOnce, sweepStaleIndexingJobs } from "@/lib/job-sweep";
 import { summariseCode } from "./gemini";
-import { db } from "@/server/db";
+import { db, withDbRetry } from "@/server/db";
 import {
   indexCost,
   resolveBillingUserId,
@@ -49,6 +50,18 @@ async function indexDelayMsForProject(projectId: string) {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function indexingFailureMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (
+    /closed the connection|P1017|Can't reach database|Connection terminated/i.test(
+      message,
+    )
+  ) {
+    return "The database connection dropped during indexing. Start the index again.";
+  }
+  return message;
+}
 
 async function pauseBetweenIndexFiles(projectId?: string | null) {
   const ms = projectId
@@ -238,18 +251,62 @@ export async function saveSummaryEmbedding(
 }
 
 /** Embed filename + summary + code snippet so symbols like csv/export are searchable. */
+function retrievalText(filename: string, summary: string, sourcecode = "") {
+  const snippet = sourcecode.slice(0, 2500);
+  return `File: ${filename}\n\nSummary: ${summary}\n\nCode:\n${snippet}`;
+}
+
 async function embedForRetrieval(
   filename: string,
   summary: string,
   sourcecode = "",
   provider: EmbeddingProviderId = "GEMINI",
 ) {
-  const snippet = sourcecode.slice(0, 2500);
   return embedForProvider(
     provider,
-    `File: ${filename}\n\nSummary: ${summary}\n\nCode:\n${snippet}`,
+    retrievalText(filename, summary, sourcecode),
     "document",
   );
+}
+
+/**
+ * Voyage's free key allows 3 requests a minute and 10K tokens a minute.
+ * Several files share one request so the indexer stays near that ceiling
+ * instead of waiting once per file.
+ */
+class VoyageEmbedBuffer {
+  failed = 0;
+  private staged: { id: string; text: string }[] = [];
+
+  async add(id: string, text: string) {
+    this.staged.push({ id, text });
+    const tokens = this.staged.reduce(
+      (sum, item) => sum + Math.ceil(item.text.length / 4),
+      0,
+    );
+    if (tokens >= 2_800 || this.staged.length >= 64) await this.flush();
+  }
+
+  async flush() {
+    if (!this.staged.length) return;
+    const batch = this.staged.splice(0, this.staged.length);
+    try {
+      const vectors = await voyageEmbedMany(
+        batch.map((item) => item.text),
+        "document",
+      );
+      await Promise.all(
+        batch.map((item, index) =>
+          withDbRetry(() =>
+            saveEmbedding(item.id, "VOYAGE", vectors[index] ?? []),
+          ),
+        ),
+      );
+    } catch (error) {
+      this.failed += batch.length;
+      console.error(`Voyage batch of ${batch.length} files failed:`, error);
+    }
+  }
 }
 
 /** Fill the project's embedding column for rows that were stored with NULL vectors. */
@@ -290,6 +347,22 @@ export async function backfillNullEmbeddings(projectId: string, limit?: number) 
   );
 
   let filled = 0;
+  if (provider === "VOYAGE") {
+    const buffer = new VoyageEmbedBuffer();
+    for (const row of nullRows) {
+      await buffer.add(
+        row.id,
+        retrievalText(row.filename, row.summary, row.sourcecode),
+      );
+    }
+    await buffer.flush();
+    filled = nullRows.length - buffer.failed;
+    console.log(
+      `Backfilled ${filled}/${nullRows.length} embeddings for project ${projectId}`,
+    );
+    return filled;
+  }
+
   for (let i = 0; i < nullRows.length; i++) {
     const row = nullRows[i]!;
     try {
@@ -356,13 +429,13 @@ async function processFileForIndexing(params: {
   branch: string;
   doc: Document;
   provider: EmbeddingProviderId;
+  voyageBuffer?: VoyageEmbedBuffer;
 }) {
-  const { projectId, branch, doc, provider } = params;
+  const { projectId, branch, doc, provider, voyageBuffer } = params;
   const filename = String(doc.metadata.source ?? "unknown");
   const sourcecode = JSON.parse(JSON.stringify(doc.pageContent)) as string;
   const summary = await summariseCode(doc);
   const graph = extractCodeGraph(filename, sourcecode);
-  const embedding = await embedForRetrieval(filename, summary, sourcecode, provider);
   const contentHash = hashContent(sourcecode);
   const blobSha =
     typeof doc.metadata.sha === "string"
@@ -371,37 +444,46 @@ async function processFileForIndexing(params: {
         ? doc.metadata.oid
         : null;
 
-  const row = await db.sourceCodeEmbeddings.upsert({
-    where: {
-      projectId_branch_filename: {
+  const row = await withDbRetry(() =>
+    db.sourceCodeEmbeddings.upsert({
+      where: {
+        projectId_branch_filename: {
+          projectId,
+          branch,
+          filename,
+        },
+      },
+      update: {
+        summary,
+        sourcecode,
+        contentHash,
+        blobSha,
+        indexedAt: new Date(),
+        imports: graph.imports,
+        symbols: graph.symbols,
+      },
+      create: {
         projectId,
         branch,
         filename,
+        summary,
+        sourcecode,
+        contentHash,
+        blobSha,
+        imports: graph.imports,
+        symbols: graph.symbols,
       },
-    },
-    update: {
-      summary,
-      sourcecode,
-      contentHash,
-      blobSha,
-      indexedAt: new Date(),
-      imports: graph.imports,
-      symbols: graph.symbols,
-    },
-    create: {
-      projectId,
-      branch,
-      filename,
-      summary,
-      sourcecode,
-      contentHash,
-      blobSha,
-      imports: graph.imports,
-      symbols: graph.symbols,
-    },
-  });
+    }),
+  );
 
-  await saveEmbedding(row.id, provider, embedding);
+  const text = retrievalText(filename, summary, sourcecode);
+  if (provider === "VOYAGE" && voyageBuffer) {
+    await voyageBuffer.add(row.id, text);
+    return { filename, contentHash };
+  }
+
+  const embedding = await embedForProvider(provider, text, "document");
+  await withDbRetry(() => saveEmbedding(row.id, provider, embedding));
   return { filename, contentHash };
 }
 
@@ -423,10 +505,12 @@ async function updateJobProgress(
   },
 ) {
   // A sweeper may already have failed this job. Don't revive it.
-  const updated = await db.indexingJob.updateMany({
-    where: { id: jobId, status: { in: ["QUEUED", "PROCESSING"] } },
-    data,
-  });
+  const updated = await withDbRetry(() =>
+    db.indexingJob.updateMany({
+      where: { id: jobId, status: { in: ["QUEUED", "PROCESSING"] } },
+      data,
+    }),
+  );
   if (updated.count === 0) return false;
 
   if (data.status === "COMPLETED" || data.status === "FAILED") {
@@ -445,10 +529,12 @@ async function updateJobProgress(
 }
 
 async function indexingJobIsOpen(jobId: string) {
-  const job = await db.indexingJob.findUnique({
-    where: { id: jobId },
-    select: { status: true },
-  });
+  const job = await withDbRetry(() =>
+    db.indexingJob.findUnique({
+      where: { id: jobId },
+      select: { status: true },
+    }),
+  );
   return job?.status === "QUEUED" || job?.status === "PROCESSING";
 }
 
@@ -666,15 +752,29 @@ export async function runIndexingJob(
     let modifiedFiles = 0;
     const provider = await ensureProjectEmbeddingProvider(projectId);
     const pace = await indexingPace(projectId);
+    const voyageBuffer =
+      provider === "VOYAGE" ? new VoyageEmbedBuffer() : undefined;
+    const collectVoyageFailures = async () => {
+      if (!voyageBuffer) return;
+      await voyageBuffer.flush();
+      failedFiles += voyageBuffer.failed;
+      voyageBuffer.failed = 0;
+    };
 
     for (let index = 0; index < filesToIndex.length; ) {
-      if (!(await indexingJobIsOpen(jobId))) return;
+      if (!(await indexingJobIsOpen(jobId))) {
+        await collectVoyageFailures();
+        return;
+      }
       const batch = filesToIndex.slice(index, index + pace.concurrency);
       const names = batch.map((doc) => String(doc.metadata.source ?? "unknown"));
       const marked = await updateJobProgress(jobId, {
         statusDetail: activityLabel("Indexing", names),
       });
-      if (!marked) return;
+      if (!marked) {
+        await collectVoyageFailures();
+        return;
+      }
 
       await Promise.all(
         batch.map(async (doc) => {
@@ -690,6 +790,7 @@ export async function runIndexingJob(
                 branch,
                 doc,
                 provider,
+                voyageBuffer,
               });
               modifiedFiles++;
             }
@@ -708,7 +809,10 @@ export async function runIndexingJob(
         modifiedFiles,
         statusDetail: activityLabel("Indexing", names),
       });
-      if (!stillOpen) return;
+      if (!stillOpen) {
+        await collectVoyageFailures();
+        return;
+      }
 
       index += batch.length;
       if (pace.delayMs > 0 && index < filesToIndex.length) {
@@ -716,6 +820,7 @@ export async function runIndexingJob(
       }
     }
 
+    await collectVoyageFailures();
     if (!(await indexingJobIsOpen(jobId))) return;
 
     const removedFiles = existingRows
@@ -770,9 +875,9 @@ export async function runIndexingJob(
     await updateJobProgress(jobId, {
       status: "FAILED",
       finishedAt: new Date(),
-      errorMessage: error instanceof Error ? error.message : String(error),
+      errorMessage: indexingFailureMessage(error),
       statusDetail: null,
-    });
+    }).catch(() => undefined);
   }
 }
 
@@ -916,14 +1021,28 @@ export async function runIncrementalIndexingJob(
     let addedFiles = 0;
     const provider = await ensureProjectEmbeddingProvider(projectId);
     const pace = await indexingPace(projectId);
+    const voyageBuffer =
+      provider === "VOYAGE" ? new VoyageEmbedBuffer() : undefined;
+    const collectVoyageFailures = async () => {
+      if (!voyageBuffer) return;
+      await voyageBuffer.flush();
+      failedFiles += voyageBuffer.failed;
+      voyageBuffer.failed = 0;
+    };
 
     for (let index = 0; index < pathsToFetch.length; ) {
-      if (!(await indexingJobIsOpen(jobId))) return;
+      if (!(await indexingJobIsOpen(jobId))) {
+        await collectVoyageFailures();
+        return;
+      }
       const batch = pathsToFetch.slice(index, index + pace.concurrency);
       const fetching = await updateJobProgress(jobId, {
         statusDetail: activityLabel("Fetching", batch),
       });
-      if (!fetching) return;
+      if (!fetching) {
+        await collectVoyageFailures();
+        return;
+      }
 
       const fetched = await Promise.all(
         batch.map(async (filename) => {
@@ -940,7 +1059,10 @@ export async function runIncrementalIndexingJob(
       const indexing = await updateJobProgress(jobId, {
         statusDetail: activityLabel("Indexing", batch),
       });
-      if (!indexing) return;
+      if (!indexing) {
+        await collectVoyageFailures();
+        return;
+      }
 
       await Promise.all(
         fetched.map(async ({ filename, file }) => {
@@ -965,6 +1087,7 @@ export async function runIncrementalIndexingJob(
                 branch,
                 doc,
                 provider,
+                voyageBuffer,
               });
               if (isNew) addedFiles++;
               else modifiedFiles++;
@@ -985,7 +1108,10 @@ export async function runIncrementalIndexingJob(
         modifiedFiles,
         statusDetail: activityLabel("Indexing", batch),
       });
-      if (!stillOpen) return;
+      if (!stillOpen) {
+        await collectVoyageFailures();
+        return;
+      }
 
       index += batch.length;
       if (pace.delayMs > 0 && index < pathsToFetch.length) {
@@ -993,6 +1119,7 @@ export async function runIncrementalIndexingJob(
       }
     }
 
+    await collectVoyageFailures();
     if (!(await indexingJobIsOpen(jobId))) return;
 
     await finalizeBranchIndex({
@@ -1035,9 +1162,9 @@ export async function runIncrementalIndexingJob(
     await updateJobProgress(jobId, {
       status: "FAILED",
       finishedAt: new Date(),
-      errorMessage: error instanceof Error ? error.message : String(error),
+      errorMessage: indexingFailureMessage(error),
       statusDetail: null,
-    });
+    }).catch(() => undefined);
   }
 }
 

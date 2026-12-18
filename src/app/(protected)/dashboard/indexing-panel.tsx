@@ -139,21 +139,19 @@ export default function IndexingPanel({ className }: { className?: string }) {
         />
       </svg>
 
-      <div className="relative flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <span className="border-dust bg-ghost/60 text-ink flex size-10 shrink-0 items-center justify-center rounded-xl border">
-            <Layers className="size-5" aria-hidden />
-          </span>
-          <p className="font-display text-ink text-xl font-semibold tracking-[-0.02em]">
-            Indexing
-          </p>
-          <StatusBadge
-            withIcon
-            status={indexingStatus.data?.job?.status ?? "IDLE"}
-            className="rounded-full px-2.5 py-1 text-sm"
-          />
-        </div>
-        <div className="sm:border-dust flex flex-wrap items-center gap-3 sm:border-l sm:pl-6">
+      <div className="relative flex flex-nowrap items-center gap-3">
+        <span className="border-dust bg-ghost/60 text-ink flex size-10 shrink-0 items-center justify-center rounded-xl border">
+          <Layers className="size-5" aria-hidden />
+        </span>
+        <p className="font-display text-ink shrink-0 text-xl font-semibold tracking-[-0.02em]">
+          Indexing
+        </p>
+        <StatusBadge
+          withIcon
+          status={indexingStatus.data?.job?.status ?? "IDLE"}
+          className="shrink-0 rounded-full px-2.5 py-1 text-sm"
+        />
+        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-2">
           <ThemeSelect
             icon={<GitBranch aria-hidden />}
             aria-label="Branch"
@@ -165,7 +163,7 @@ export default function IndexingPanel({ className }: { className?: string }) {
               startIndexing.isPending ||
               updateActiveBranch.isPending
             }
-            className="min-w-[11rem] [&>button]:h-11 [&>button]:rounded-xl [&>button]:bg-white/70 [&>button]:font-medium"
+            className="w-[9.5rem] shrink-0 flex-none [&>button]:h-11 [&>button]:rounded-xl [&>button]:bg-white/70 [&>button]:font-medium"
             placeholder={branches.isFetching ? "Loading…" : "No branches"}
             options={(branches.data?.branches ?? []).map((branchName) => ({
               value: branchName,
@@ -175,7 +173,7 @@ export default function IndexingPanel({ className }: { className?: string }) {
           <Button
             type="button"
             variant="outline"
-            className="border-ink h-11 rounded-xl px-4 font-semibold"
+            className="border-ink h-11 shrink-0 rounded-xl px-4 font-semibold whitespace-nowrap"
             disabled={
               !project?.id ||
               membership.data?.role !== "OWNER" ||
@@ -205,7 +203,7 @@ export default function IndexingPanel({ className }: { className?: string }) {
               size="icon"
               aria-label="Stop indexing"
               title="Stop indexing"
-              className="border-signal text-signal size-11 rounded-xl"
+              className="border-signal text-signal size-11 shrink-0 rounded-xl"
               disabled={
                 membership.data?.role !== "OWNER" || cancelIndexing.isPending
               }
@@ -225,12 +223,9 @@ export default function IndexingPanel({ className }: { className?: string }) {
         </div>
       </div>
 
-      <div className="relative mt-5 space-y-4">
+      <div className="relative mt-5 flex items-stretch">
         {indexed ? (
-          <time
-            dateTime={indexed.iso}
-            className="flex flex-wrap items-stretch gap-y-3"
-          >
+          <time dateTime={indexed.iso} className="flex shrink-0 items-stretch">
             <span className="pr-8">
               <span className="text-slate flex items-center gap-2 text-xs font-medium tracking-[0.06em] uppercase">
                 <CalendarDays className="text-ink/80 size-4 shrink-0" aria-hidden />
@@ -240,7 +235,7 @@ export default function IndexingPanel({ className }: { className?: string }) {
                 {indexed.dateLabel}
               </span>
             </span>
-            <span className="border-dust border-l pl-8">
+            <span className="border-dust border-l pl-8 pr-8">
               <span className="text-slate flex items-center gap-2 text-xs font-medium tracking-[0.06em] uppercase">
                 <Clock className="text-ink/80 size-4 shrink-0" aria-hidden />
                 Time
@@ -251,12 +246,12 @@ export default function IndexingPanel({ className }: { className?: string }) {
             </span>
           </time>
         ) : (
-          <p className="text-slate flex items-center gap-3 text-sm">
+          <p className="text-slate flex shrink-0 items-center gap-3 pr-8 text-sm">
             <CalendarDays className="size-5 shrink-0" aria-hidden />
             Not indexed yet
           </p>
         )}
-        <p className="text-slate flex items-center gap-3 text-sm">
+        <p className="text-slate border-dust flex min-w-0 flex-1 items-center gap-3 border-l pl-8 text-sm">
           <GitBranch className="text-ink/80 size-5 shrink-0" aria-hidden />
           <span>
             Branch {activeBranch}
@@ -299,10 +294,10 @@ export default function IndexingPanel({ className }: { className?: string }) {
               }}
             />
           </div>
-          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-            <p className="text-slate flex items-center gap-3 text-sm">
+          <div className="flex flex-nowrap items-center gap-3">
+            <p className="text-slate flex min-w-0 flex-1 items-center gap-3 text-sm">
               <FileText className="text-ink/80 size-5 shrink-0" aria-hidden />
-              <span>
+              <span className="truncate">
                 {job.mode === "INCREMENTAL" ? "Incremental" : "Full"} ·{" "}
                 {job.processedFiles}/{job.totalFiles || 0} files processed
                 {job.failedFiles ? ` · ${job.failedFiles} failed` : ""}
@@ -318,12 +313,18 @@ export default function IndexingPanel({ className }: { className?: string }) {
                 startedAt={jobRunning ? job.startedAt : null}
                 upgradeAfterMs={12_000}
                 label="Elapsed"
-                className="ml-auto"
+                className="ml-auto shrink-0 flex-nowrap"
               />
             ) : null}
           </div>
           {job.errorMessage ? (
-            <p className="text-signal text-xs">{job.errorMessage}</p>
+            <p className="text-signal text-xs">
+              {/closed the connection|prisma\.indexingJob\.updateMany/i.test(
+                job.errorMessage,
+              )
+                ? "The database connection dropped during indexing. Start the index again."
+                : job.errorMessage}
+            </p>
           ) : null}
         </div>
       ) : isIndexing ? (
