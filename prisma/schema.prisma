@@ -37,7 +37,9 @@ enum IndexingMode {
 /// Which embedding model a project was first indexed with. Sticky for the life of the repo.
 enum EmbeddingProvider {
     GEMINI
+    /// Retired. Rows are migrated to JINA. Kept so older databases still load.
     VOYAGE
+    JINA
 }
 
 enum CreditReason {
@@ -501,8 +503,8 @@ model SourceCodeEmbeddings {
     indexedAt DateTime @default(now())
 
     summaryEmbeddings Unsupported("vector(768)")?
-    /// Voyage 4 Lite vectors. Separate column because they are 1024-d, not 768.
-    voyageEmbeddings  Unsupported("vector(1024)")?
+    /// Jina embeddings v3 vectors. 1024-d, separate from the Gemini column.
+    jinaEmbeddings    Unsupported("vector(1024)")?
     /// Repo-relative import paths extracted at index time.
     imports           String[] @default([])
     /// Exported function and class names extracted at index time.

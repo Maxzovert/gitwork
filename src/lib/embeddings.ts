@@ -1,10 +1,11 @@
 import { Prisma, type PlanTier } from "@prisma/client";
 
-import { voyageEmbed } from "@/lib/ai/voyage";
+import { jinaEmbed } from "@/lib/ai/jina";
 import { resolveProjectOwnerPlan } from "@/lib/credits";
 import {
   chooseEmbeddingProvider,
   embedWithProvider,
+  embeddingColumn,
   embeddingDims,
   type EmbeddingProviderId,
 } from "@/lib/embedding-provider";
@@ -21,7 +22,7 @@ export async function embedForProvider(
     text,
     embedders: {
       gemini: (value) => generateEmbeddings(value),
-      voyage: (value) => voyageEmbed(value, inputType),
+      jina: (value) => jinaEmbed(value, inputType),
     },
   });
 }
@@ -71,6 +72,12 @@ export async function ensureProjectEmbeddingProvider(projectId: string) {
       where: { id: projectId },
       data: { embeddingProvider: chosen },
     });
+    if (project.embeddingProvider === "VOYAGE" && chosen === "JINA") {
+      await db.sourceCodeEmbeddings.updateMany({
+        where: { projectId },
+        data: { contentHash: null },
+      });
+    }
   }
   return chosen;
 }
@@ -92,10 +99,11 @@ export async function saveEmbedding(
 
   const vectorLiteral = `[${embedding.map(Number).join(",")}]`;
   const vectorSql = Prisma.raw(`'${vectorLiteral}'::vector`);
-  if (provider === "VOYAGE") {
+  const column = embeddingColumn(provider);
+  if (column === "jinaEmbeddings") {
     await db.$executeRaw`
       UPDATE "SourceCodeEmbeddings"
-      SET "voyageEmbeddings" = ${vectorSql}
+      SET "jinaEmbeddings" = ${vectorSql}
       WHERE id = ${id}
     `;
   } else {
@@ -105,8 +113,6 @@ export async function saveEmbedding(
       WHERE id = ${id}
     `;
   }
-
-  const column = provider === "VOYAGE" ? "voyageEmbeddings" : "summaryEmbeddings";
   const check = (await db.$queryRawUnsafe(
     `SELECT ("${column}" IS NOT NULL) AS ok
      FROM "SourceCodeEmbeddings"

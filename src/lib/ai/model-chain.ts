@@ -16,12 +16,12 @@ export function claudeModelId() {
   return process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5";
 }
 
-export function voyageEmbedModelId() {
-  return process.env.VOYAGE_EMBED_MODEL?.trim() || "voyage-4-lite";
+export function jinaEmbedModelId() {
+  return process.env.JINA_EMBED_MODEL?.trim() || "jina-embeddings-v3";
 }
 
-export function voyageRerankModelId() {
-  return process.env.VOYAGE_RERANK_MODEL?.trim() || "rerank-2.5-lite";
+export function jinaRerankModelId() {
+  return process.env.JINA_RERANK_MODEL?.trim() || "jina-reranker-v2-base-multilingual";
 }
 
 export function claudeSonnet(): ChatModel {

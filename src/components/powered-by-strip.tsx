@@ -7,13 +7,13 @@ const brands = [
   { name: "Aceternity UI", src: "/brands/aceternity.png", named: true },
   { name: "Neon", src: "/brands/neon.svg", named: true },
   { name: "Vercel", src: "/brands/vercel.svg", named: true },
-  { name: "Voyage", src: "/brands/voyage.svg", named: true },
+  { name: "Jina", src: "/brands/jina.svg", named: true },
 ];
 
 export function PoweredByStrip() {
   return (
     <section
-      aria-label="Powered by Stripe, Claude, Gemini, GitHub, AssemblyAI, Aceternity UI, Neon, Vercel, and Voyage"
+      aria-label="Powered by Stripe, Claude, Gemini, GitHub, AssemblyAI, Aceternity UI, Neon, Vercel, and Jina"
       className="relative py-14"
     >
       <p className="eyebrow inline-flex w-full items-center justify-center gap-2 text-center text-[#141413]">

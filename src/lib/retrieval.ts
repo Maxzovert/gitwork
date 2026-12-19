@@ -1,4 +1,5 @@
-import { voyageRerank } from "@/lib/ai/voyage";
+import { jinaRerank } from "@/lib/ai/jina";
+import { embeddingColumn } from "@/lib/embedding-provider";
 import { embedForProvider, getProjectEmbeddingProvider } from "@/lib/embeddings";
 import type { EmbeddingProviderId } from "@/lib/embedding-provider";
 import type { RetrievalLevel } from "@/lib/plans";
@@ -61,7 +62,7 @@ async function searchByVector(params: {
   vector: number[];
   limit: number;
 }) {
-  const column = params.provider === "VOYAGE" ? "voyageEmbeddings" : "summaryEmbeddings";
+  const column = embeddingColumn(params.provider);
   const rows = (await db.$queryRawUnsafe(
     `
     SELECT "filename", "sourcecode", "summary", "imports", "symbols"
@@ -291,7 +292,7 @@ export async function retrieveCode(params: {
                 (hit) =>
                   `${hit.filename}\n${hit.summary}\n${hit.sourcecode.slice(0, 1_200)}`,
               );
-              const order = await voyageRerank(params.query, documents);
+              const order = await jinaRerank(params.query, documents);
               const ranked = order
                 .map((index) => hits[index])
                 .filter((hit): hit is RetrievalFile => Boolean(hit));

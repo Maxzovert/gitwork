@@ -3,6 +3,7 @@ import { GithubRepoLoader } from "@langchain/community/document_loaders/web/gith
 import dotenv from "dotenv";
 import { Document } from "@langchain/core/documents";
 import { extractCodeGraph } from "@/lib/code-graph";
+import { jinaEmbedMany } from "@/lib/ai/jina";
 import {
   embedForProvider,
   ensureProjectEmbeddingProvider,
@@ -255,7 +256,7 @@ async function embedForRetrieval(
 /** Fill the project's embedding column for rows that were stored with NULL vectors. */
 export async function backfillNullEmbeddings(projectId: string, limit?: number) {
   const provider = await getProjectEmbeddingProvider(projectId);
-  const column = provider === "VOYAGE" ? "voyageEmbeddings" : "summaryEmbeddings";
+  const column = provider === "GEMINI" ? "summaryEmbeddings" : "jinaEmbeddings";
   const project = await db.project.findUnique({
     where: { id: projectId },
     select: { activeBranch: true, defaultBranch: true },
@@ -290,6 +291,35 @@ export async function backfillNullEmbeddings(projectId: string, limit?: number) 
   );
 
   let filled = 0;
+  if (provider !== "GEMINI") {
+    for (let index = 0; index < nullRows.length; index += 32) {
+      const chunk = nullRows.slice(index, index + 32);
+      try {
+        const vectors = await jinaEmbedMany(
+          chunk.map(
+            (row) =>
+              `File: ${row.filename}\n\nSummary: ${row.summary}\n\nCode:\n${row.sourcecode.slice(0, 2500)}`,
+          ),
+          "document",
+        );
+        for (let offset = 0; offset < chunk.length; offset++) {
+          const row = chunk[offset]!;
+          await saveEmbedding(row.id, provider, vectors[offset] ?? []);
+          filled++;
+        }
+      } catch (error) {
+        console.error(
+          `Failed to backfill Jina embeddings for ${chunk.length} files:`,
+          error,
+        );
+      }
+    }
+    console.log(
+      `Backfilled ${filled}/${nullRows.length} embeddings for project ${projectId}`,
+    );
+    return filled;
+  }
+
   for (let i = 0; i < nullRows.length; i++) {
     const row = nullRows[i]!;
     try {
@@ -356,13 +386,14 @@ async function processFileForIndexing(params: {
   branch: string;
   doc: Document;
   provider: EmbeddingProviderId;
+  deferEmbed?: boolean;
 }) {
-  const { projectId, branch, doc, provider } = params;
+  const { projectId, branch, doc, provider, deferEmbed } = params;
   const filename = String(doc.metadata.source ?? "unknown");
   const sourcecode = JSON.parse(JSON.stringify(doc.pageContent)) as string;
   const summary = await summariseCode(doc);
   const graph = extractCodeGraph(filename, sourcecode);
-  const embedding = await embedForRetrieval(filename, summary, sourcecode, provider);
+  const text = `File: ${filename}\n\nSummary: ${summary}\n\nCode:\n${sourcecode.slice(0, 2500)}`;
   const contentHash = hashContent(sourcecode);
   const blobSha =
     typeof doc.metadata.sha === "string"
@@ -401,8 +432,35 @@ async function processFileForIndexing(params: {
     },
   });
 
+  if (deferEmbed) {
+    return { filename, contentHash, rowId: row.id, text };
+  }
+
+  const embedding = await embedForProvider(provider, text, "document");
   await saveEmbedding(row.id, provider, embedding);
-  return { filename, contentHash };
+  return { filename, contentHash, rowId: row.id, text };
+}
+
+async function saveJinaBatch(
+  provider: EmbeddingProviderId,
+  pending: Array<{ rowId: string; text: string }>,
+) {
+  if (!pending.length) return 0;
+  try {
+    const vectors = await jinaEmbedMany(
+      pending.map((item) => item.text),
+      "document",
+    );
+    await Promise.all(
+      pending.map((item, index) =>
+        saveEmbedding(item.rowId, provider, vectors[index] ?? []),
+      ),
+    );
+    return 0;
+  } catch (error) {
+    console.error(`Jina batch of ${pending.length} files failed:`, error);
+    return pending.length;
+  }
 }
 
 async function updateJobProgress(
@@ -676,7 +734,7 @@ export async function runIndexingJob(
       });
       if (!marked) return;
 
-      await Promise.all(
+      const prepared = await Promise.all(
         batch.map(async (doc) => {
           const filename = String(doc.metadata.source ?? "unknown");
           const sourcecode = String(doc.pageContent ?? "");
@@ -685,13 +743,16 @@ export async function runIndexingJob(
 
           try {
             if (existing?.contentHash !== contentHash) {
-              await processFileForIndexing({
+              const stored = await processFileForIndexing({
                 projectId,
                 branch,
                 doc,
                 provider,
+                deferEmbed: provider !== "GEMINI",
               });
               modifiedFiles++;
+              processedFiles++;
+              return stored;
             }
           } catch (error) {
             failedFiles++;
@@ -699,8 +760,16 @@ export async function runIndexingJob(
           }
 
           processedFiles++;
+          return null;
         }),
       );
+
+      if (provider !== "GEMINI") {
+        const pending = prepared.filter(
+          (item): item is NonNullable<typeof item> => Boolean(item),
+        );
+        failedFiles += await saveJinaBatch(provider, pending);
+      }
 
       const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
@@ -942,12 +1011,12 @@ export async function runIncrementalIndexingJob(
       });
       if (!indexing) return;
 
-      await Promise.all(
+      const prepared = await Promise.all(
         fetched.map(async ({ filename, file }) => {
           if (!file) {
             failedFiles++;
             processedFiles++;
-            return;
+            return null;
           }
 
           const contentHash = hashContent(file.content);
@@ -960,14 +1029,17 @@ export async function runIncrementalIndexingJob(
                 pageContent: file.content,
                 metadata: { source: filename, sha: file.sha },
               });
-              await processFileForIndexing({
+              const stored = await processFileForIndexing({
                 projectId,
                 branch,
                 doc,
                 provider,
+                deferEmbed: provider !== "GEMINI",
               });
               if (isNew) addedFiles++;
               else modifiedFiles++;
+              processedFiles++;
+              return stored;
             }
           } catch (error) {
             failedFiles++;
@@ -975,8 +1047,16 @@ export async function runIncrementalIndexingJob(
           }
 
           processedFiles++;
+          return null;
         }),
       );
+
+      if (provider !== "GEMINI") {
+        const pending = prepared.filter(
+          (item): item is NonNullable<typeof item> => Boolean(item),
+        );
+        failedFiles += await saveJinaBatch(provider, pending);
+      }
 
       const stillOpen = await updateJobProgress(jobId, {
         processedFiles,

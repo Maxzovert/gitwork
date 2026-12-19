@@ -20,7 +20,7 @@ describe("chooseEmbeddingProvider", () => {
     ).toBe("GEMINI");
   });
 
-  it("uses Gemini for a new Free project and Voyage for a new paid project", () => {
+  it("uses Gemini for a new Free project and Jina for a new paid project", () => {
     expect(
       chooseEmbeddingProvider({
         current: null,
@@ -34,37 +34,37 @@ describe("chooseEmbeddingProvider", () => {
         ownerPlan: "BASIC",
         alreadyIndexed: false,
       }),
-    ).toBe("VOYAGE");
+    ).toBe("JINA");
     expect(
       chooseEmbeddingProvider({
         current: null,
         ownerPlan: "PRO",
         alreadyIndexed: false,
       }),
-    ).toBe("VOYAGE");
+    ).toBe("JINA");
   });
 
-  it("does not switch a Voyage repo back to Gemini after a downgrade", () => {
+  it("moves a Voyage repo onto Jina", () => {
     expect(
       chooseEmbeddingProvider({
         current: "VOYAGE",
         ownerPlan: "FREE",
         alreadyIndexed: true,
       }),
-    ).toBe("VOYAGE");
+    ).toBe("JINA");
   });
 });
 
 describe("embedWithProvider", () => {
-  it("does not call Gemini when Voyage fails", async () => {
+  it("does not call Gemini when Jina fails", async () => {
     let geminiCalls = 0;
     await expect(
       embedWithProvider({
-        provider: "VOYAGE",
+        provider: "JINA",
         text: "file",
         embedders: {
-          voyage: async () => {
-            throw new Error("Voyage down");
+          jina: async () => {
+            throw new Error("Jina down");
           },
           gemini: async () => {
             geminiCalls += 1;
@@ -72,7 +72,7 @@ describe("embedWithProvider", () => {
           },
         },
       }),
-    ).rejects.toThrow(/Voyage down/);
+    ).rejects.toThrow(/Jina down/);
     expect(geminiCalls).toBe(0);
   });
 });
