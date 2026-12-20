@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { MfaChallengeForm } from "@/components/mfa-challenge-form";
 import { AuthShell } from "@/components/auth-shell";
+import { getSessionUser } from "@/lib/auth0";
 import { readMfaPendingUserId } from "@/lib/security-session";
 import { safeReturnTo } from "@/lib/safe-return-to";
 import { db } from "@/server/db";
@@ -20,6 +21,12 @@ export default async function TwoFactorPage({ searchParams }: Props) {
   );
   const pendingUserId = await readMfaPendingUserId();
   if (!pendingUserId) {
+    const sessionUser = await getSessionUser();
+    if (sessionUser?.userId) {
+      redirect(
+        `/api/auth/mfa-challenge?returnTo=${encodeURIComponent(returnTo || "/dashboard")}`,
+      );
+    }
     redirect("/sign-in");
   }
 

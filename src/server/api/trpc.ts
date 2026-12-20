@@ -12,6 +12,7 @@ import { ZodError } from "zod";
 
 import { db } from "@/server/db";
 import { getSessionUser } from "@/lib/auth0";
+import { ensureDbUser } from "@/lib/ensure-user";
 import { MfaRequiredError, assertMfaSatisfied } from "@/lib/security-session";
 import { AccountBannedError, assertUserNotBanned } from "@/lib/user-access";
 
@@ -92,14 +93,26 @@ const isAuthenticated = t.middleware(async ({ next, ctx }) => {
     });
   }
 
+  let userId: string;
   try {
-    await assertUserNotBanned(sessionUser.userId);
-    await assertMfaSatisfied(sessionUser.userId);
+    userId = await ensureDbUser();
+    await assertUserNotBanned(userId);
+    await assertMfaSatisfied(userId);
   } catch (error) {
     if (error instanceof AccountBannedError || error instanceof MfaRequiredError) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: error.message,
+      });
+    }
+    if (
+      error instanceof Error &&
+      (error.message === "User not authenticated" ||
+        error.message === "User not found")
+    ) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "You must be logged in to do this",
       });
     }
     throw error;
@@ -109,7 +122,7 @@ const isAuthenticated = t.middleware(async ({ next, ctx }) => {
     ctx: {
       ...ctx,
       // Keep `.userId` shape so routers stay unchanged.
-      user: { userId: sessionUser.userId },
+      user: { userId },
     },
   });
 });

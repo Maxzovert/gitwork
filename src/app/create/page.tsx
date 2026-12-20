@@ -1,10 +1,7 @@
 import { Suspense } from "react";
-import { redirect } from "next/navigation";
-
 import { CreateProjectOnboarding } from "@/components/create-project-onboarding";
 import { WorkspaceLoader } from "@/components/workspace-loader";
-import { getSessionUser } from "@/lib/auth0";
-import { ensureDbUser } from "@/lib/ensure-user";
+import { requireSignedInMfa } from "@/lib/mfa-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +10,7 @@ export const dynamic = "force-dynamic";
  * Returning users open /create from the Projects page ("Add project").
  */
 export default async function CreatePage() {
-  const user = await getSessionUser();
-  if (!user?.userId) {
-    redirect("/sign-in");
-  }
-
-  await ensureDbUser();
+  await requireSignedInMfa("/create");
 
   return (
     <Suspense

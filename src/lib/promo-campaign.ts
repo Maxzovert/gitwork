@@ -98,7 +98,7 @@ export async function getPromoEligibility(userId: string) {
   await ensureCreditPeriod(userId);
   const [campaign, user, claim] = await Promise.all([
     ensurePromoCampaign(),
-    db.user.findUniqueOrThrow({
+    db.user.findUnique({
       where: { id: userId },
       select: {
         plan: true,
@@ -108,6 +108,10 @@ export async function getPromoEligibility(userId: string) {
     }),
     db.promoClaim.findUnique({ where: { userId } }),
   ]);
+
+  if (!user) {
+    throw new Error("User not found");
+  }
 
   await releaseExpiredReservations(campaign.id);
   const fresh = await db.promoCampaign.findUniqueOrThrow({

@@ -1,17 +1,10 @@
 import { SidebarProvider } from "@/components/ui/sidebar";
-import { ensureDbUser } from "@/lib/ensure-user";
 import React, { Suspense } from "react";
-import { redirect } from "next/navigation";
 import Appsidebar from "./app-sidebar";
 import { AppTopBar } from "@/components/app-top-bar";
 import { AppBootGate } from "@/components/app-boot-gate";
 import { PromoClaimHost } from "@/components/promo-claim-host";
-import { getSessionUser } from "@/lib/auth0";
-import {
-  hasValidMfaOk,
-  setMfaPendingCookie,
-} from "@/lib/security-session";
-import { db } from "@/server/db";
+import { requireSignedInMfa } from "@/lib/mfa-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -20,23 +13,7 @@ type Props = {
 };
 
 const SidebarLayout = async ({ children }: Props) => {
-  const user = await getSessionUser();
-  if (!user?.userId) {
-    redirect("/sign-in");
-  }
-  const userId = await ensureDbUser();
-
-  const security = await db.user.findUnique({
-    where: { id: userId },
-    select: { totpEnabled: true, sessionVersion: true },
-  });
-  if (security?.totpEnabled) {
-    const mfaOk = await hasValidMfaOk(userId, security.sessionVersion);
-    if (!mfaOk) {
-      await setMfaPendingCookie(userId);
-      redirect("/sign-in/2fa?returnTo=/dashboard");
-    }
-  }
+  await requireSignedInMfa("/dashboard");
 
   return (
     <SidebarProvider>

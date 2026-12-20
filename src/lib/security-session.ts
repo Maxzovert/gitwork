@@ -215,7 +215,10 @@ export async function assertMfaSatisfied(userId: string) {
     where: { id: userId },
     select: { totpEnabled: true, sessionVersion: true },
   });
-  if (!user?.totpEnabled) return;
+  if (!user) {
+    throw new Error("User not found");
+  }
+  if (!user.totpEnabled) return;
   const ok = await hasValidMfaOk(userId, user.sessionVersion);
   if (!ok) throw new MfaRequiredError();
 }

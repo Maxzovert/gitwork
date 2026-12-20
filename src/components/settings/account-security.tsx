@@ -11,7 +11,7 @@ import {
   Smartphone,
 } from "lucide-react";
 import Image from "next/image";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
 import { api } from "@/trpc/react";
@@ -89,6 +89,7 @@ function Toggle({
 }
 
 export function AccountSecurityPanel() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const utils = api.useUtils();
   const { data, isLoading } = api.security.getAccountSecurity.useQuery();
@@ -155,6 +156,7 @@ export function AccountSecurityPanel() {
       setBackupCodes(result.backupCodes);
       setSetupStep("backup");
       await utils.security.getAccountSecurity.invalidate();
+      router.refresh();
       toast.success("Two-factor authentication is on.");
     },
     onError: (err) => toast.error(err.message),
@@ -167,6 +169,7 @@ export function AccountSecurityPanel() {
       setBackupCodes(null);
       setDisableOpen(false);
       await utils.security.getAccountSecurity.invalidate();
+      router.refresh();
       toast.success("Two-factor authentication is off.");
     },
     onError: (err) => toast.error(err.message),

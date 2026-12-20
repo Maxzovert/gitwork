@@ -1,12 +1,10 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { GitworkLogo } from "@/components/gitwork-logo";
 import { PromoClaimHost } from "@/components/promo-claim-host";
 import { SignOutButton } from "@/components/sign-out-button";
-import { getSessionUser } from "@/lib/auth0";
-import { ensureDbUser } from "@/lib/ensure-user";
+import { requireSignedInMfa } from "@/lib/mfa-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -19,11 +17,7 @@ type Props = {
  * enters the protected layout (dashboard + project-scoped nav).
  */
 export default async function ProjectsHubLayout({ children }: Props) {
-  const user = await getSessionUser();
-  if (!user?.userId) {
-    redirect("/sign-in");
-  }
-  await ensureDbUser();
+  await requireSignedInMfa("/projects");
 
   return (
     <div className="min-h-svh bg-[#f3f0ee] text-[#141413]">
