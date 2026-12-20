@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
@@ -529,10 +530,12 @@ export function AccountSecurityPanel() {
             {setupStep === "setup" && setupQr && setupSecret ? (
               <div className="space-y-4">
                 <div className="flex justify-center">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <Image
                     src={setupQr}
                     alt="Authenticator QR code"
+                    width={200}
+                    height={200}
+                    unoptimized
                     className="size-[200px] rounded-xl border border-[#E2E0DC] bg-white"
                   />
                 </div>

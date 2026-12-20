@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import { Check, ChevronsUpDown, Search } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -155,11 +156,13 @@ export function ProfileAvatar({
   const dim = size === "lg" ? "size-14 text-base" : "size-10 text-sm";
 
   if (picture) {
+    const avatarSize = size === "lg" ? 56 : 40;
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
+      <Image
         src={picture}
         alt=""
+        width={avatarSize}
+        height={avatarSize}
         className={cn("rounded-full object-cover", dim)}
       />
     );

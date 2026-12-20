@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import Image from "next/image"
 import { Play, XIcon } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 
@@ -105,7 +106,7 @@ export function HeroVideoDialog({
             className="aspect-video w-full rounded-md border bg-[#141413] object-cover shadow-lg transition-all duration-200 ease-out group-hover:brightness-[0.8]"
           />
         ) : (
-          <img
+          <Image
             src={thumbnailSrc}
             alt={thumbnailAlt}
             width={1920}

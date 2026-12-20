@@ -321,8 +321,15 @@ export default function SettingsPage() {
       toast.message("Checkout cancelled");
       router.replace("/settings?tab=plan");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, router, utils.settings.getCredits, utils.settings.getProfile]);
+  }, [
+    searchParams,
+    router,
+    confirmCheckout,
+    utils.promo.getEligibility,
+    utils.promo.getMySubscription,
+    utils.settings.getCredits,
+    utils.settings.getProfile,
+  ]);
 
   const isOwner = membership?.role === "OWNER";
 
@@ -337,8 +344,7 @@ export default function SettingsPage() {
     setCountryDraft(suggested);
     setDidSuggestCountry(true);
     updateProfile.mutate({ preferredCountry: suggested });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, didSuggestCountry]);
+  }, [profile, didSuggestCountry, updateProfile]);
 
   useEffect(() => {
     if (settings) setDraft(settings);

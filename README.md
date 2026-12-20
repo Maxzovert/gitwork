@@ -77,7 +77,7 @@ GitHub     Octokit
 
 ### Prerequisites
 
-- Node.js **20+** and npm
+- Node.js **22.x** and npm
 - PostgreSQL with the **`vector`** extension (Docker via `./start-database.sh`, or Neon)
 - Auth0 Regular Web App (+ GitHub social connection with `repo` scope)
 - Gemini, AssemblyAI, and Cloudinary credentials

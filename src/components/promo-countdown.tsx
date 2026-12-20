@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 function partsUntil(target: Date) {
   const ms = Math.max(0, target.getTime() - Date.now());
@@ -19,7 +19,9 @@ export function PromoCountdown({
   endsAt: Date | string;
   className?: string;
 }) {
-  const target = endsAt instanceof Date ? endsAt : new Date(endsAt);
+  const targetMs =
+    endsAt instanceof Date ? endsAt.getTime() : new Date(endsAt).getTime();
+  const target = useMemo(() => new Date(targetMs), [targetMs]);
   const [nowParts, setNowParts] = useState(() => partsUntil(target));
 
   useEffect(() => {

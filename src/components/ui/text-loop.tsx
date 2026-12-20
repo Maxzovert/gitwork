@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { CSSProperties, SVGProps, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type SVGProps } from 'react';
 import { gsap } from 'gsap';
 
 import "./text-loop.css";
@@ -127,7 +127,8 @@ const buildFade = (edgeFade: number): FadeStop[] => {
 const parseHex = (value?: string): number[] | null => {
   const match = /^#?([\da-f]{3}|[\da-f]{6})$/i.exec(String(value || '').trim());
   if (!match) return null;
-  const hex = match[1].length === 3 ? match[1].replace(/./g, ch => ch + ch) : match[1];
+  const raw = match[1] ?? '';
+  const hex = raw.length === 3 ? raw.replace(/./g, ch => ch + ch) : raw;
   return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
 };
 
@@ -146,7 +147,7 @@ const tint = (color: string, amount: number): string => {
 const inkOn = (color: string): string => {
   const rgb = parseHex(color);
   if (!rgb) return '#ffffff';
-  const [r, g, b] = rgb.map(v => {
+  const [r = 0, g = 0, b = 0] = rgb.map(v => {
     const c = v / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
@@ -296,8 +297,8 @@ const TextLoop = ({
       tail.setAttribute('startOffset', String(offset - length));
       if (crossPaths) {
         const crossOffset = wrap(-travel, crossLength);
-        crossPaths[0].setAttribute('startOffset', String(crossOffset));
-        crossPaths[1].setAttribute('startOffset', String(crossOffset - crossLength));
+        crossPaths[0]?.setAttribute('startOffset', String(crossOffset));
+        crossPaths[1]?.setAttribute('startOffset', String(crossOffset - crossLength));
       }
     };
     apply();
@@ -443,7 +444,7 @@ const TextLoop = ({
     const observer =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(([entry]) => {
-            if (entry.isIntersecting) start();
+            if (entry?.isIntersecting) start();
             else stop();
           })
         : null;

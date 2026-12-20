@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import Image from "next/image";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -53,9 +54,11 @@ function GeminiMark() {
 function MeetMark() {
   return (
     <Mark>
-      <img
+      <Image
         src="/onboarding/meet-logo.png"
         alt=""
+        width={18}
+        height={18}
         className="size-[1.15em] object-contain"
       />
     </Mark>
@@ -65,9 +68,11 @@ function MeetMark() {
 function TeamsMark() {
   return (
     <Mark>
-      <img
+      <Image
         src="/onboarding/teams-logo.png"
         alt=""
+        width={17}
+        height={17}
         className="size-[1.05em] object-contain"
       />
     </Mark>

@@ -11,12 +11,6 @@ const config = {
   experimental: {
     webpackMemoryOptimizations: true,
   },
-  // Next 15 expects string defines; Sentry injects booleans and can confuse Turbopack chunks.
-  compiler: {
-    define: {
-      __SENTRY_DEBUG__: "false",
-    },
-  },
   poweredByHeader: false,
   async headers() {
     return [
@@ -53,10 +47,17 @@ const config = {
       },
     ];
   },
-  webpack: (webpackConfig, { dev }) => {
+  webpack: (webpackConfig, { dev, nextRuntime }) => {
     if (!dev) {
       // PackFileCacheStrategy "Serializing big strings" can spike memory on small builders.
       webpackConfig.cache = false;
+    }
+    // Auth0 DPoP lazily imports Node crypto. Edge runtime skips that path.
+    if (nextRuntime === "edge") {
+      webpackConfig.resolve.fallback = {
+        ...webpackConfig.resolve.fallback,
+        crypto: false,
+      };
     }
     return webpackConfig;
   },

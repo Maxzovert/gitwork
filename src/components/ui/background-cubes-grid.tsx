@@ -19,6 +19,10 @@ const STEP = 1 / SIM_HZ;
 const BRUSH_RADIUS = 1.1;
 const PUSH_PER_CELL = 0.16;
 
+function cell(field: Float32Array, index: number) {
+  return field[index] ?? 0;
+}
+
 export type IsometricCubesProps = {
   variant?: "isometric";
   className?: string;
@@ -232,7 +236,9 @@ function createIsometricScene(
       for (let j = Math.max(1, cj - reach); j <= Math.min(size - 2, cj + reach); j++) {
         const dx = i - gx;
         const dz = j - gz;
-        velocity[i * size + j] -= strength * Math.exp(-(dx * dx + dz * dz) * inv);
+        const index = i * size + j;
+        velocity[index] =
+          cell(velocity, index) - strength * Math.exp(-(dx * dx + dz * dz) * inv);
       }
     }
     awake = true;
@@ -299,27 +305,37 @@ function createIsometricScene(
       for (let j = 1; j < size - 1; j++) {
         const k = i * size + j;
         // Nine-point Laplacian: round wavefronts and no grid-aligned checkerboard noise.
-        const edges = height[k - 1] + height[k + 1] + height[k - size] + height[k + size];
+        const edges =
+          cell(height, k - 1) +
+          cell(height, k + 1) +
+          cell(height, k - size) +
+          cell(height, k + size);
         const corners =
-          height[k - size - 1] + height[k - size + 1] + height[k + size - 1] + height[k + size + 1];
-        const laplacian = (4 * edges + corners - 20 * height[k]) / 6;
-        velocity[k] = (velocity[k] + c2 * laplacian) * keep;
+          cell(height, k - size - 1) +
+          cell(height, k - size + 1) +
+          cell(height, k + size - 1) +
+          cell(height, k + size + 1);
+        const laplacian = (4 * edges + corners - 20 * cell(height, k)) / 6;
+        velocity[k] = (cell(velocity, k) + c2 * laplacian) * keep;
       }
     }
-    for (let k = 0; k < height.length; k++) height[k] = (height[k] + velocity[k]) * relax;
+    for (let k = 0; k < height.length; k++) {
+      height[k] = (cell(height, k) + cell(velocity, k)) * relax;
+    }
 
     // Glow eases toward the local wave energy: quick to light up, slow to fade.
     for (let i = 1; i < size - 1; i++) {
       for (let j = 1; j < size - 1; j++) {
         const k = i * size + j;
         const energy =
-          (Math.abs(height[k]) * 4 +
-            Math.abs(height[k - 1]) +
-            Math.abs(height[k + 1]) +
-            Math.abs(height[k - size]) +
-            Math.abs(height[k + size])) /
+          (Math.abs(cell(height, k)) * 4 +
+            Math.abs(cell(height, k - 1)) +
+            Math.abs(cell(height, k + 1)) +
+            Math.abs(cell(height, k - size)) +
+            Math.abs(cell(height, k + size))) /
           8;
-        glowField[k] += (energy - glowField[k]) * (energy > glowField[k] ? 0.08 : 0.015);
+        const glow = cell(glowField, k);
+        glowField[k] = glow + (energy - glow) * (energy > glow ? 0.08 : 0.015);
       }
     }
   };
@@ -366,9 +382,10 @@ function createIsometricScene(
     let wave = 0;
     let light = 0;
     for (let k = 0; k < height.length; k++) {
-      display[k] = lastHeight[k] + (height[k] - lastHeight[k]) * alpha;
-      wave = Math.max(wave, Math.abs(height[k]), Math.abs(velocity[k]) * 20);
-      light = Math.max(light, glowField[k]);
+      display[k] =
+        cell(lastHeight, k) + (cell(height, k) - cell(lastHeight, k)) * alpha;
+      wave = Math.max(wave, Math.abs(cell(height, k)), Math.abs(cell(velocity, k)) * 20);
+      light = Math.max(light, cell(glowField, k));
     }
     heightAttribute.needsUpdate = true;
     glowAttribute.needsUpdate = true;
@@ -788,9 +805,10 @@ function createPerspectiveScene(
 
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObject(rayPlane);
-    if (hits.length === 0) return;
+    const hit = hits[0];
+    if (!hit) return;
 
-    const { x, z } = hits[0].point;
+    const { x, z } = hit.point;
     let distDelta = 0;
     if (lastPoint) {
       distDelta = Math.hypot(x - lastPoint.x, z - lastPoint.z);
@@ -824,8 +842,10 @@ function createPerspectiveScene(
 
     const expiry = PERSPECTIVE_WAVE.fadeTime * 4;
     for (let i = trail.length - 1; i >= 0; i--) {
-      trail[i].age += delta;
-      if (trail[i].age > expiry) trail.splice(i, 1);
+      const point = trail[i];
+      if (!point) continue;
+      point.age += delta;
+      if (point.age > expiry) trail.splice(i, 1);
     }
 
     timeSinceLastMove += delta;
@@ -849,10 +869,9 @@ function createPerspectiveScene(
     const live = Math.min(trail.length, MAX_TRAIL);
     if (live > 0 || trailUniforms.uTrailCount.value > 0) {
       for (let i = 0; i < live; i++) {
-        trailData.set(
-          [trail[i].x, trail[i].z, trail[i].age, trail[i].distDelta],
-          i * 4,
-        );
+        const point = trail[i];
+        if (!point) continue;
+        trailData.set([point.x, point.z, point.age, point.distDelta], i * 4);
       }
       trailTexture.needsUpdate = true;
       trailUniforms.uTrailCount.value = live;

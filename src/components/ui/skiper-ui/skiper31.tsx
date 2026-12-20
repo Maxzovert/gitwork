@@ -1,7 +1,8 @@
 "use client";
 
-import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { motion, useReducedMotion, useScroll, useTransform, type MotionValue } from "framer-motion";
 import ReactLenis from "lenis/react";
+import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -10,7 +11,7 @@ type CharacterProps = {
   char: string;
   index: number;
   centerIndex: number;
-  scrollYProgress: any;
+  scrollYProgress: MotionValue<number>;
   alt?: string;
   className?: string;
 };
@@ -89,9 +90,12 @@ const CharacterV2 = ({
             }
       }
     >
-      <img
+      <Image
         src={char}
         alt={alt}
+        width={48}
+        height={48}
+        unoptimized={char.endsWith(".svg")}
         className={cn("size-8 object-contain md:size-12", className)}
       />
     </motion.div>
@@ -125,8 +129,7 @@ const CharacterV3 = ({
   const scale = useTransform(scrollYProgress, [0, 0.5], [0.75, 1]);
 
   return (
-    <motion.img
-      src={char}
+    <motion.div
       className={cn("inline-block", isSpace && "w-4")}
       style={{
         x,
@@ -135,7 +138,15 @@ const CharacterV3 = ({
         scale,
         transformOrigin: "center",
       }}
-    />
+    >
+      <Image
+        src={char}
+        alt=""
+        width={48}
+        height={48}
+        className="inline-block"
+      />
+    </motion.div>
   );
 };
 

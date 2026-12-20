@@ -138,6 +138,8 @@ const easeOutBack = (t: number) => {
 const toList = (value: string | string[] | undefined): string[] =>
   (Array.isArray(value) ? value : String(value ?? '').split(',')).map(color => color.trim()).filter(Boolean);
 
+const at = (values: ArrayLike<number>, index: number) => values[index] ?? 0;
+
 const toRgb = (() => {
   let context: CanvasRenderingContext2D | null = null;
   return (color: string): number[] => {
@@ -153,8 +155,8 @@ const toRgb = (() => {
     context.fillStyle = '#fff';
     context.fillStyle = color;
     context.fillRect(0, 0, 1, 1);
-    const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
-    return [r, g, b];
+    const pixels = context.getImageData(0, 0, 1, 1).data;
+    return [at(pixels, 0), at(pixels, 1), at(pixels, 2)];
   };
 })();
 
@@ -190,7 +192,11 @@ export default function PixelCard({
   const [active, setActive] = useState(false);
 
   const tone: Tone = theme === 'light' ? 'light' : 'dark';
-  const preset = VARIANTS[variant] || VARIANTS.default;
+  const defaultPreset = VARIANTS.default;
+  if (!defaultPreset) {
+    throw new Error("Pixel card default variant is missing.");
+  }
+  const preset = VARIANTS[variant] ?? defaultPreset;
   const palette = colors ? toList(colors) : preset.colors[tone];
   const focusOff = noFocus ?? preset.noFocus;
 
@@ -304,7 +310,7 @@ export default function PixelCard({
           state.phase[i] = Math.random() * Math.PI * 2;
           state.rate[i] = 0.55 + Math.random() * 0.9;
           state.jitter[i] = Math.random();
-          if (previous.length) state.presence[i] = previous[Math.min(i, previous.length - 1)];
+          if (previous.length) state.presence[i] = at(previous, Math.min(i, previous.length - 1));
           i++;
         }
       }
@@ -317,14 +323,14 @@ export default function PixelCard({
       const span = s.revealDuration / 1000;
       let far = 1;
       for (let i = 0; i < state.count; i++) {
-        far = Math.max(far, Math.hypot(state.x[i] - state.originX, state.y[i] - state.originY));
+        far = Math.max(far, Math.hypot(at(state.x, i) - state.originX, at(state.y, i) - state.originY));
       }
       state.maxDistance = far;
       for (let i = 0; i < state.count; i++) {
-        const distance = Math.hypot(state.x[i] - state.originX, state.y[i] - state.originY) / far;
+        const distance = Math.hypot(at(state.x, i) - state.originX, at(state.y, i) - state.originY) / far;
         state.delay[i] = state.active
-          ? distance * span * 0.82 + state.jitter[i] * span * 0.18
-          : (1 - distance) * span * 0.45 + state.jitter[i] * span * 0.1;
+          ? distance * span * 0.82 + at(state.jitter, i) * span * 0.18
+          : (1 - distance) * span * 0.45 + at(state.jitter, i) * span * 0.1;
       }
     };
 
@@ -356,7 +362,9 @@ export default function PixelCard({
         const near = Math.min(width, height) * 0.05;
         const far = Math.min(width, height) * 0.42;
         for (let i = 0; i < state.count; i++) {
-          const edge = Math.min(state.x[i], width - state.x[i], state.y[i], height - state.y[i]);
+          const x = at(state.x, i);
+          const y = at(state.y, i);
+          const edge = Math.min(x, width - x, y, height - y);
           const t = clamp((edge - near) / (far - near), 0, 1);
           state.mask[i] = 1 - s.fade * t * t * t * (t * (t * 6 - 15) + 10);
         }
@@ -367,18 +375,20 @@ export default function PixelCard({
       const appearStep = state.dt / APPEAR;
       const exitStep = state.dt / EXIT;
       for (let i = 0; i < state.count; i++) {
-        const current = state.presence[i];
-        const ready = elapsed >= state.delay[i] || reduce;
+        const current = at(state.presence, i);
+        const ready = elapsed >= at(state.delay, i) || reduce;
         const target = state.active ? (ready ? 1 : 0) : ready ? 0 : current;
         if (reduce) state.presence[i] = target;
         else if (target > current) state.presence[i] = Math.min(1, current + appearStep);
         else if (target < current) state.presence[i] = Math.max(0, current - exitStep);
-        presenceSum += state.presence[i];
+        presenceSum += at(state.presence, i);
       }
       const presenceAvg = state.count ? presenceSum / state.count : 0;
 
       if (s.glow > 0 && presenceAvg > 0.001) {
-        const [r, g, b] = s.glowColor;
+        const r = at(s.glowColor, 0);
+        const g = at(s.glowColor, 1);
+        const b = at(s.glowColor, 2);
         const cx = state.spotPower > 0.01 ? state.spotX : state.originX;
         const cy = state.spotPower > 0.01 ? state.spotY : state.originY;
         const reach = Math.max(width, height) * 0.85;
@@ -398,19 +408,19 @@ export default function PixelCard({
       const frequency = (s.speed / 35) * 1.35;
 
       for (let color = 0; color < s.colors.length; color++) {
-        ctx.fillStyle = s.colors[color];
+        ctx.fillStyle = s.colors[color] ?? '#ffffff';
         for (let i = 0; i < state.count; i++) {
-          if (state.tint[i] !== color) continue;
-          const presence = state.presence[i];
+          if (at(state.tint, i) !== color) continue;
+          const presence = at(state.presence, i);
           if (presence <= 0.002) continue;
-          const x = state.x[i];
-          const y = state.y[i];
-          let size = state.size[i];
+          const x = at(state.x, i);
+          const y = at(state.y, i);
+          let size = at(state.size, i);
           let alpha = 0.5 + presence * 0.38;
           if (twinkle) {
-            const wave = Math.sin(state.phase[i] + state.time * frequency * state.rate[i]);
+            const wave = Math.sin(at(state.phase, i) + state.time * frequency * at(state.rate, i));
             size *= 0.62 + 0.38 * wave;
-            alpha += 0.12 * wave + (state.jitter[i] > 0.92 ? 0.35 * Math.max(0, wave) : 0);
+            alpha += 0.12 * wave + (at(state.jitter, i) > 0.92 ? 0.35 * Math.max(0, wave) : 0);
           }
           size *= easeOutBack(presence);
           const flash = presence < 1 && state.active ? Math.sin(presence * Math.PI) : 0;
@@ -421,10 +431,11 @@ export default function PixelCard({
             size *= 1 + spotStrength * near * near * 2.4;
             alpha += spotStrength * near * 0.45;
           }
-          alpha = Math.min(1, alpha) * state.mask[i] * s.opacity;
+          alpha = Math.min(1, alpha) * at(state.mask, i) * s.opacity;
           if (alpha <= 0.004) continue;
           for (let p = 0; p < pulses.length; p++) {
             const pulse = pulses[p];
+            if (!pulse) continue;
             const band = (Math.hypot(x - pulse.x, y - pulse.y) - pulse.radius) / 26;
             const wave = Math.exp(-band * band) * pulse.power;
             size *= 1 + wave * 1.4;
@@ -509,7 +520,7 @@ export default function PixelCard({
       if (!state.raf && state.alive && state.visible) state.raf = requestAnimationFrame(frame);
     };
 
-    const local = (event: PointerEvent) => {
+    const local = (event: PointerEvent): [number, number] => {
       const rect = container.getBoundingClientRect();
       return [event.clientX - rect.left, event.clientY - rect.top];
     };

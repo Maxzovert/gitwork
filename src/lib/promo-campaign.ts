@@ -1,4 +1,4 @@
-import type { PlanTier, PromoCampaign, PromoClaim, PromoClaimStatus } from "@prisma/client";
+import type { PromoCampaign, PromoClaim, PromoClaimStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 
 import {
@@ -104,7 +104,6 @@ export async function getPromoEligibility(userId: string) {
         plan: true,
         creditPeriodEndsAt: true,
         stripeCustomerId: true,
-        preferredCountry: true,
       },
     }),
     db.promoClaim.findUnique({ where: { userId } }),
@@ -115,7 +114,7 @@ export async function getPromoEligibility(userId: string) {
     where: { id: campaign.id },
   });
 
-  const currency = currencyFromCountry(user.preferredCountry);
+  const currency = await billingCurrencyForUser(userId);
   const price = monthlyProPrice(currency);
   const remaining = Math.max(0, fresh.maxClaims - fresh.claimedCount);
   const open = campaignIsOpen(fresh);
@@ -270,7 +269,7 @@ export async function createPromoCheckoutSession(params: {
 }) {
   const { campaign, claim, user } = await reservePromoClaim(params.userId);
   const stripe = getStripe();
-  const currency = currencyFromCountry(user.preferredCountry);
+  const currency = await billingCurrencyForUser(params.userId);
   const amountMinor = planAmountMinor("pro_30d", currency);
   const base = appBaseUrl();
 

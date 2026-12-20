@@ -115,6 +115,12 @@ const RIBBON_GAIN = [1, 0.5, 0.55];
 const DEG = Math.PI / 180;
 const FOCAL = 1 / (2 * Math.tan(FOV / 2));
 
+const at = (values: ArrayLike<number>, index: number) => values[index] ?? 0;
+const uniform = (
+  uniforms: Record<string, WebGLUniformLocation | null>,
+  name: string,
+) => uniforms[name] ?? null;
+
 const HEADER = `#version 300 es
 precision highp float;
 `;
@@ -597,7 +603,10 @@ const multiply = (a: number[], b: number[]) => {
   for (let col = 0; col < 4; col += 1) {
     for (let row = 0; row < 4; row += 1) {
       out[col * 4 + row] =
-        a[row] * b[col * 4] + a[4 + row] * b[col * 4 + 1] + a[8 + row] * b[col * 4 + 2] + a[12 + row] * b[col * 4 + 3];
+        at(a, row) * at(b, col * 4) +
+        at(a, 4 + row) * at(b, col * 4 + 1) +
+        at(a, 8 + row) * at(b, col * 4 + 2) +
+        at(a, 12 + row) * at(b, col * 4 + 3);
     }
   }
   return out;
@@ -617,7 +626,10 @@ const orientation = (yaw: number, pitch: number, roll: number) => {
     const out: number[] = new Array(9);
     for (let col = 0; col < 3; col += 1) {
       for (let row = 0; row < 3; row += 1) {
-        out[col * 3 + row] = a[row] * b[col * 3] + a[3 + row] * b[col * 3 + 1] + a[6 + row] * b[col * 3 + 2];
+        out[col * 3 + row] =
+          at(a, row) * at(b, col * 3) +
+          at(a, 3 + row) * at(b, col * 3 + 1) +
+          at(a, 6 + row) * at(b, col * 3 + 2);
       }
     }
     return out;
@@ -626,9 +638,9 @@ const orientation = (yaw: number, pitch: number, roll: number) => {
 };
 
 const applyMat3 = (m: number[], v: number[]) => [
-  m[0] * v[0] + m[3] * v[1] + m[6] * v[2],
-  m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
-  m[2] * v[0] + m[5] * v[1] + m[8] * v[2]
+  at(m, 0) * at(v, 0) + at(m, 3) * at(v, 1) + at(m, 6) * at(v, 2),
+  at(m, 1) * at(v, 0) + at(m, 4) * at(v, 1) + at(m, 7) * at(v, 2),
+  at(m, 2) * at(v, 0) + at(m, 5) * at(v, 1) + at(m, 8) * at(v, 2)
 ];
 
 const GhostFibers = ({
@@ -796,8 +808,8 @@ const GhostFibers = ({
       probeContext.fillStyle = '#000000';
       probeContext.fillStyle = css;
       probeContext.fillRect(0, 0, 1, 1);
-      const [r, g, b] = probeContext.getImageData(0, 0, 1, 1).data;
-      return [r / 255, g / 255, b / 255];
+      const pixels = probeContext.getImageData(0, 0, 1, 1).data;
+      return [at(pixels, 0) / 255, at(pixels, 1) / 255, at(pixels, 2) / 255];
     };
 
     const resolveColors = (s: Settings) => {
@@ -811,14 +823,14 @@ const GhostFibers = ({
     };
 
     const centerLocal = (s: number, t: number, ribbon: number, waves: number) => {
-      const place = PLACEMENTS[ribbon];
-      const ph = place[3];
+      const place = PLACEMENTS[ribbon] ?? PLACEMENTS[0] ?? [0, 0, 0, 0];
+      const ph = at(place, 3);
       const x = s * RIBBON_LENGTH;
       const y =
         waves * (0.52 * Math.sin(x * 0.43 + t * 0.31 + ph) + 0.26 * Math.sin(x * 0.79 - t * 0.23 + 1.3 + ph * 0.7)) +
-        place[0] +
-        x * place[2];
-      const z = waves * 0.65 * Math.sin(x * 0.33 + t * 0.19 + 0.7 + ph * 1.3) + place[1];
+        at(place, 0) +
+        x * at(place, 2);
+      const z = waves * 0.65 * Math.sin(x * 0.33 + t * 0.19 + 0.7 + ph * 1.3) + at(place, 1);
       return [x, y, z];
     };
 
@@ -826,16 +838,16 @@ const GhostFibers = ({
       const aspect = state.width / Math.max(state.height, 1);
       const eye = [0, 0, CAMERA];
       const projection = frustum(FOV, aspect, 0.1, 60);
-      const view = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -eye[0], -eye[1], -eye[2], 1];
+      const view = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -at(eye, 0), -at(eye, 1), -at(eye, 2), 1];
       const orient = orientation(s.perspective * 0.85 + state.look.x * 0.22, 0.12 - state.look.y * 0.14, s.rotation);
       return { eye, viewProj: multiply(projection, view), orient };
     };
 
     const screenOf = (camera: Camera, world: number[]) => {
       const m = camera.viewProj;
-      const x = m[0] * world[0] + m[4] * world[1] + m[8] * world[2] + m[12];
-      const y = m[1] * world[0] + m[5] * world[1] + m[9] * world[2] + m[13];
-      const w = m[3] * world[0] + m[7] * world[1] + m[11] * world[2] + m[15];
+      const x = at(m, 0) * at(world, 0) + at(m, 4) * at(world, 1) + at(m, 8) * at(world, 2) + at(m, 12);
+      const y = at(m, 1) * at(world, 0) + at(m, 5) * at(world, 1) + at(m, 9) * at(world, 2) + at(m, 13);
+      const w = at(m, 3) * at(world, 0) + at(m, 7) * at(world, 1) + at(m, 11) * at(world, 2) + at(m, 15);
       return { x: ((x / w) * 0.5 + 0.5) * state.width, y: (0.5 - (y / w) * 0.5) * state.height, depth: w };
     };
 
@@ -881,8 +893,8 @@ const GhostFibers = ({
       gl.useProgram(program.program);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
-      gl.uniform1i(program.uniforms.uSource, 0);
-      gl.uniform2f(program.uniforms.uTexel, texel[0], texel[1]);
+      gl.uniform1i(uniform(program.uniforms, "uSource"), 0);
+      gl.uniform2f(uniform(program.uniforms, "uTexel"), at(texel, 0), at(texel, 1));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
@@ -910,51 +922,51 @@ const GhostFibers = ({
       const load = Math.pow((s.threads / 72) * s.density * area, -0.75);
       gl.useProgram(dots.program);
       const u = dots.uniforms;
-      gl.uniform1f(u.uTime, state.time);
-      gl.uniform1f(u.uTwist, s.twist);
-      gl.uniform1f(u.uRoll, state.roll);
-      gl.uniform1f(u.uWaves, s.waves);
-      gl.uniform1f(u.uWidth, 0.62 * s.spread);
-      gl.uniformMatrix3fv(u.uOrient, false, camera.orient);
-      gl.uniform1f(u.uScale, s.scale * state.fit);
-      gl.uniformMatrix4fv(u.uViewProj, false, camera.viewProj);
-      gl.uniform3f(u.uEye, camera.eye[0], camera.eye[1], camera.eye[2]);
-      gl.uniform2f(u.uViewport, canvas.width, canvas.height);
-      gl.uniform1f(u.uDpr, ratio);
-      gl.uniform1f(u.uFibers, s.threads);
-      gl.uniform1f(u.uDots, dotsPerFiber);
-      gl.uniform1f(u.uFlow, state.flow);
-      gl.uniform1f(u.uSize, 1.6 * s.thickness);
-      gl.uniform1f(u.uFocus, state.focus);
-      gl.uniform1f(u.uDof, s.depthOfField);
-      gl.uniform1f(u.uMaxCoc, blurCap);
-      gl.uniform1f(u.uFocal, CAMERA);
-      gl.uniform1f(u.uIntro, introEase);
-      gl.uniform4f(u.uPulse, state.pulse.s, state.pulse.age, state.pulse.strength, state.pulse.ribbon);
+      gl.uniform1f(uniform(u, "uTime"), state.time);
+      gl.uniform1f(uniform(u, "uTwist"), s.twist);
+      gl.uniform1f(uniform(u, "uRoll"), state.roll);
+      gl.uniform1f(uniform(u, "uWaves"), s.waves);
+      gl.uniform1f(uniform(u, "uWidth"), 0.62 * s.spread);
+      gl.uniformMatrix3fv(uniform(u, "uOrient"), false, camera.orient);
+      gl.uniform1f(uniform(u, "uScale"), s.scale * state.fit);
+      gl.uniformMatrix4fv(uniform(u, "uViewProj"), false, camera.viewProj);
+      gl.uniform3f(uniform(u, "uEye"), at(camera.eye, 0), at(camera.eye, 1), at(camera.eye, 2));
+      gl.uniform2f(uniform(u, "uViewport"), canvas.width, canvas.height);
+      gl.uniform1f(uniform(u, "uDpr"), ratio);
+      gl.uniform1f(uniform(u, "uFibers"), s.threads);
+      gl.uniform1f(uniform(u, "uDots"), dotsPerFiber);
+      gl.uniform1f(uniform(u, "uFlow"), state.flow);
+      gl.uniform1f(uniform(u, "uSize"), 1.6 * s.thickness);
+      gl.uniform1f(uniform(u, "uFocus"), state.focus);
+      gl.uniform1f(uniform(u, "uDof"), s.depthOfField);
+      gl.uniform1f(uniform(u, "uMaxCoc"), blurCap);
+      gl.uniform1f(uniform(u, "uFocal"), CAMERA);
+      gl.uniform1f(uniform(u, "uIntro"), introEase);
+      gl.uniform4f(uniform(u, "uPulse"), state.pulse.s, state.pulse.age, state.pulse.strength, state.pulse.ribbon);
       gl.uniform4f(
-        u.uHover,
+        uniform(u, "uHover"),
         state.hover.x * ratio,
         (state.height - state.hover.y) * ratio,
         140 * ratio,
         state.hover.presence * s.mouseStrength
       );
-      gl.uniform1f(u.uPart, s.hover === 1 ? 1 : 0);
-      gl.uniform1f(u.uDotLength, s.dotLength);
-      gl.uniform1f(u.uSparkle, s.sparkle);
-      gl.uniform1f(u.uDepthSpread, 0.12);
-      gl.uniform1f(u.uVolume, s.volume);
-      gl.uniform3f(u.uGlowColor, state.glow[0], state.glow[1], state.glow[2]);
-      gl.uniform3f(u.uLineColor, state.line[0], state.line[1], state.line[2]);
-      gl.uniform3f(u.uSecondaryColor, state.secondary[0], state.secondary[1], state.secondary[2]);
-      gl.uniform1f(u.uTips, s.tips);
-      gl.uniform1f(u.uGradient, s.gradient);
-      gl.uniform1f(u.uFold, s.foldGlow);
+      gl.uniform1f(uniform(u, "uPart"), s.hover === 1 ? 1 : 0);
+      gl.uniform1f(uniform(u, "uDotLength"), s.dotLength);
+      gl.uniform1f(uniform(u, "uSparkle"), s.sparkle);
+      gl.uniform1f(uniform(u, "uDepthSpread"), 0.12);
+      gl.uniform1f(uniform(u, "uVolume"), s.volume);
+      gl.uniform3f(uniform(u, "uGlowColor"), at(state.glow, 0), at(state.glow, 1), at(state.glow, 2));
+      gl.uniform3f(uniform(u, "uLineColor"), at(state.line, 0), at(state.line, 1), at(state.line, 2));
+      gl.uniform3f(uniform(u, "uSecondaryColor"), at(state.secondary, 0), at(state.secondary, 1), at(state.secondary, 2));
+      gl.uniform1f(uniform(u, "uTips"), s.tips);
+      gl.uniform1f(uniform(u, "uGradient"), s.gradient);
+      gl.uniform1f(uniform(u, "uFold"), s.foldGlow);
       for (let ribbon = 0; ribbon < s.layers; ribbon += 1) {
-        const place = PLACEMENTS[ribbon];
-        gl.uniform1f(u.uRibbon, ribbon);
-        gl.uniform4f(u.uPlace, place[0], place[1], place[2], place[3]);
-        gl.uniform1f(u.uGain, RIBBON_GAIN[ribbon] * load);
-        gl.uniform1f(u.uTint, RIBBON_TINT[ribbon]);
+        const place = PLACEMENTS[ribbon] ?? PLACEMENTS[0] ?? [0, 0, 0, 0];
+        gl.uniform1f(uniform(u, "uRibbon"), ribbon);
+        gl.uniform4f(uniform(u, "uPlace"), at(place, 0), at(place, 1), at(place, 2), at(place, 3));
+        gl.uniform1f(uniform(u, "uGain"), at(RIBBON_GAIN, ribbon) * load);
+        gl.uniform1f(uniform(u, "uTint"), at(RIBBON_TINT, ribbon));
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.threads * dotsPerFiber);
       }
 
@@ -962,23 +974,23 @@ const GhostFibers = ({
       if (dustCount > 0) {
         gl.useProgram(dust.program);
         const d = dust.uniforms;
-        gl.uniformMatrix4fv(d.uViewProj, false, camera.viewProj);
-        gl.uniform2f(d.uViewport, canvas.width, canvas.height);
-        gl.uniform1f(d.uDpr, ratio);
-        gl.uniform1f(d.uTime, state.time);
-        gl.uniform1f(d.uSize, 2.2 * s.thickness);
-        gl.uniform1f(d.uFocus, state.focus);
-        gl.uniform1f(d.uDof, s.depthOfField);
-        gl.uniform1f(d.uMaxCoc, 22);
-        gl.uniform1f(d.uFocal, CAMERA);
-        gl.uniform1f(d.uIntro, introEase);
-        gl.uniform1f(d.uSparkle, s.sparkle);
-        gl.uniform1f(d.uScale, s.scale * state.fit);
-        gl.uniform1f(d.uGradient, s.gradient);
-        gl.uniform1f(d.uGain, 1 / s.thickness);
-        gl.uniform3f(d.uGlowColor, state.glow[0], state.glow[1], state.glow[2]);
-        gl.uniform3f(d.uLineColor, state.line[0], state.line[1], state.line[2]);
-        gl.uniform3f(d.uSecondaryColor, state.secondary[0], state.secondary[1], state.secondary[2]);
+        gl.uniformMatrix4fv(uniform(d, "uViewProj"), false, camera.viewProj);
+        gl.uniform2f(uniform(d, "uViewport"), canvas.width, canvas.height);
+        gl.uniform1f(uniform(d, "uDpr"), ratio);
+        gl.uniform1f(uniform(d, "uTime"), state.time);
+        gl.uniform1f(uniform(d, "uSize"), 2.2 * s.thickness);
+        gl.uniform1f(uniform(d, "uFocus"), state.focus);
+        gl.uniform1f(uniform(d, "uDof"), s.depthOfField);
+        gl.uniform1f(uniform(d, "uMaxCoc"), 22);
+        gl.uniform1f(uniform(d, "uFocal"), CAMERA);
+        gl.uniform1f(uniform(d, "uIntro"), introEase);
+        gl.uniform1f(uniform(d, "uSparkle"), s.sparkle);
+        gl.uniform1f(uniform(d, "uScale"), s.scale * state.fit);
+        gl.uniform1f(uniform(d, "uGradient"), s.gradient);
+        gl.uniform1f(uniform(d, "uGain"), 1 / s.thickness);
+        gl.uniform3f(uniform(d, "uGlowColor"), at(state.glow, 0), at(state.glow, 1), at(state.glow, 2));
+        gl.uniform3f(uniform(d, "uLineColor"), at(state.line, 0), at(state.line, 1), at(state.line, 2));
+        gl.uniform3f(uniform(d, "uSecondaryColor"), at(state.secondary, 0), at(state.secondary, 1), at(state.secondary, 2));
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, dustCount);
       }
       gl.disable(gl.BLEND);
@@ -993,14 +1005,23 @@ const GhostFibers = ({
             Math.max(1, Math.round(canvas.height / 2 ** (index + 1)))
           );
         });
-        drawPass(bright, chain[0], scene, [0.5 / scene.width, 0.5 / scene.height]);
+        const firstBloom = chain[0];
+        if (firstBloom) {
+          drawPass(bright, firstBloom, scene, [0.5 / scene.width, 0.5 / scene.height]);
+        }
         for (let index = 1; index < BLOOM_LEVELS; index += 1) {
-          drawPass(down, chain[index], chain[index - 1], [1 / chain[index - 1].width, 1 / chain[index - 1].height]);
+          const current = chain[index];
+          const previous = chain[index - 1];
+          if (!current || !previous) continue;
+          drawPass(down, current, previous, [1 / previous.width, 1 / previous.height]);
         }
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         for (let index = BLOOM_LEVELS - 1; index > 0; index -= 1) {
-          drawPass(up, chain[index - 1], chain[index], [0.5 / chain[index].width, 0.5 / chain[index].height]);
+          const current = chain[index];
+          const previous = chain[index - 1];
+          if (!current || !previous) continue;
+          drawPass(up, previous, current, [0.5 / current.width, 0.5 / current.height]);
         }
         gl.disable(gl.BLEND);
       }
@@ -1014,17 +1035,17 @@ const GhostFibers = ({
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, scene.texture);
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, blooming ? chain[0].texture : scene.texture);
-      gl.uniform1i(c.uScene, 0);
-      gl.uniform1i(c.uBloom, 1);
-      gl.uniform1f(c.uGlow, blooming ? s.glow : 0);
-      gl.uniform1f(c.uBrightness, s.brightness);
-      gl.uniform1f(c.uLightMode, s.lightMode ? 1 : 0);
-      gl.uniform1f(c.uGrain, s.grain);
-      gl.uniform1f(c.uVignette, s.vignette);
-      gl.uniform1f(c.uFrame, state.frame % 977);
-      gl.uniform2f(c.uView, canvas.width, canvas.height);
-      gl.uniform1f(c.uDpr, ratio);
+      gl.bindTexture(gl.TEXTURE_2D, blooming ? (chain[0]?.texture ?? scene.texture) : scene.texture);
+      gl.uniform1i(uniform(c, "uScene"), 0);
+      gl.uniform1i(uniform(c, "uBloom"), 1);
+      gl.uniform1f(uniform(c, "uGlow"), blooming ? s.glow : 0);
+      gl.uniform1f(uniform(c, "uBrightness"), s.brightness);
+      gl.uniform1f(uniform(c, "uLightMode"), s.lightMode ? 1 : 0);
+      gl.uniform1f(uniform(c, "uGrain"), s.grain);
+      gl.uniform1f(uniform(c, "uVignette"), s.vignette);
+      gl.uniform1f(uniform(c, "uFrame"), state.frame % 977);
+      gl.uniform2f(uniform(c, "uView"), canvas.width, canvas.height);
+      gl.uniform1f(uniform(c, "uDpr"), ratio);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, null);
