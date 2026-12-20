@@ -15,7 +15,10 @@ const USD_PER_TOKEN: Record<string, { input: number; output: number }> = {
   "gemini-embedding-001": { input: 0.15 / 1_000_000, output: 0 },
   // Anthropic Sonnet list price: $3 / $15 per 1M tokens.
   "claude-sonnet-4-5": { input: 3 / 1_000_000, output: 15 / 1_000_000 },
-  // Voyage lite list prices. Rerank is priced on input tokens.
+  // Jina paid-key list price. Free keys include a token grant, billed here at the paid rate.
+  "jina-embeddings-v3": { input: 0.05 / 1_000_000, output: 0 },
+  "jina-reranker-v2-base-multilingual": { input: 0.05 / 1_000_000, output: 0 },
+  // Historical Voyage calls still show up in the usage log.
   "voyage-4-lite": { input: 0.02 / 1_000_000, output: 0 },
   "rerank-2.5-lite": { input: 0.02 / 1_000_000, output: 0 },
 };

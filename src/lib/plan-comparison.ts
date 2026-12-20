@@ -208,8 +208,8 @@ export const PLAN_TABLE_ROWS: PlanTableRow[] = [
     feature: "Embeddings",
     values: {
       FREE: "Gemini",
-      BASIC: "Voyage 4 Lite on new repos",
-      PRO: "Voyage 4 Lite on new repos",
+      BASIC: "Jina embeddings on new repos",
+      PRO: "Jina embeddings on new repos",
     },
   },
   {

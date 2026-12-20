@@ -3,7 +3,7 @@ import { GithubRepoLoader } from "@langchain/community/document_loaders/web/gith
 import dotenv from "dotenv";
 import { Document } from "@langchain/core/documents";
 import { extractCodeGraph } from "@/lib/code-graph";
-import { voyageEmbedMany } from "@/lib/ai/voyage";
+import { jinaEmbedMany } from "@/lib/ai/jina";
 import {
   embedForProvider,
   ensureProjectEmbeddingProvider,
@@ -269,50 +269,10 @@ async function embedForRetrieval(
   );
 }
 
-/**
- * Voyage's free key allows 3 requests a minute and 10K tokens a minute.
- * Several files share one request so the indexer stays near that ceiling
- * instead of waiting once per file.
- */
-class VoyageEmbedBuffer {
-  failed = 0;
-  private staged: { id: string; text: string }[] = [];
-
-  async add(id: string, text: string) {
-    this.staged.push({ id, text });
-    const tokens = this.staged.reduce(
-      (sum, item) => sum + Math.ceil(item.text.length / 4),
-      0,
-    );
-    if (tokens >= 2_800 || this.staged.length >= 64) await this.flush();
-  }
-
-  async flush() {
-    if (!this.staged.length) return;
-    const batch = this.staged.splice(0, this.staged.length);
-    try {
-      const vectors = await voyageEmbedMany(
-        batch.map((item) => item.text),
-        "document",
-      );
-      await Promise.all(
-        batch.map((item, index) =>
-          withDbRetry(() =>
-            saveEmbedding(item.id, "VOYAGE", vectors[index] ?? []),
-          ),
-        ),
-      );
-    } catch (error) {
-      this.failed += batch.length;
-      console.error(`Voyage batch of ${batch.length} files failed:`, error);
-    }
-  }
-}
-
 /** Fill the project's embedding column for rows that were stored with NULL vectors. */
 export async function backfillNullEmbeddings(projectId: string, limit?: number) {
   const provider = await getProjectEmbeddingProvider(projectId);
-  const column = provider === "VOYAGE" ? "voyageEmbeddings" : "summaryEmbeddings";
+  const column = provider === "GEMINI" ? "summaryEmbeddings" : "jinaEmbeddings";
   const project = await db.project.findUnique({
     where: { id: projectId },
     select: { activeBranch: true, defaultBranch: true },
@@ -347,16 +307,30 @@ export async function backfillNullEmbeddings(projectId: string, limit?: number) 
   );
 
   let filled = 0;
-  if (provider === "VOYAGE") {
-    const buffer = new VoyageEmbedBuffer();
-    for (const row of nullRows) {
-      await buffer.add(
-        row.id,
-        retrievalText(row.filename, row.summary, row.sourcecode),
-      );
+  if (provider !== "GEMINI") {
+    for (let index = 0; index < nullRows.length; index += 32) {
+      const chunk = nullRows.slice(index, index + 32);
+      try {
+        const vectors = await jinaEmbedMany(
+          chunk.map((row) =>
+            retrievalText(row.filename, row.summary, row.sourcecode),
+          ),
+          "document",
+        );
+        for (let offset = 0; offset < chunk.length; offset++) {
+          const row = chunk[offset]!;
+          await withDbRetry(() =>
+            saveEmbedding(row.id, provider, vectors[offset] ?? []),
+          );
+          filled++;
+        }
+      } catch (error) {
+        console.error(
+          `Failed to backfill Jina embeddings for ${chunk.length} files:`,
+          error,
+        );
+      }
     }
-    await buffer.flush();
-    filled = nullRows.length - buffer.failed;
     console.log(
       `Backfilled ${filled}/${nullRows.length} embeddings for project ${projectId}`,
     );
@@ -429,13 +403,14 @@ async function processFileForIndexing(params: {
   branch: string;
   doc: Document;
   provider: EmbeddingProviderId;
-  voyageBuffer?: VoyageEmbedBuffer;
+  deferEmbed?: boolean;
 }) {
-  const { projectId, branch, doc, provider, voyageBuffer } = params;
+  const { projectId, branch, doc, provider, deferEmbed } = params;
   const filename = String(doc.metadata.source ?? "unknown");
   const sourcecode = JSON.parse(JSON.stringify(doc.pageContent)) as string;
   const summary = await summariseCode(doc);
   const graph = extractCodeGraph(filename, sourcecode);
+  const text = retrievalText(filename, summary, sourcecode);
   const contentHash = hashContent(sourcecode);
   const blobSha =
     typeof doc.metadata.sha === "string"
@@ -476,15 +451,37 @@ async function processFileForIndexing(params: {
     }),
   );
 
-  const text = retrievalText(filename, summary, sourcecode);
-  if (provider === "VOYAGE" && voyageBuffer) {
-    await voyageBuffer.add(row.id, text);
-    return { filename, contentHash };
+  if (deferEmbed) {
+    return { filename, contentHash, rowId: row.id, text };
   }
 
   const embedding = await embedForProvider(provider, text, "document");
   await withDbRetry(() => saveEmbedding(row.id, provider, embedding));
-  return { filename, contentHash };
+  return { filename, contentHash, rowId: row.id, text };
+}
+
+async function saveJinaBatch(
+  provider: EmbeddingProviderId,
+  pending: Array<{ rowId: string; text: string }>,
+) {
+  if (!pending.length) return 0;
+  try {
+    const vectors = await jinaEmbedMany(
+      pending.map((item) => item.text),
+      "document",
+    );
+    await Promise.all(
+      pending.map((item, index) =>
+        withDbRetry(() =>
+          saveEmbedding(item.rowId, provider, vectors[index] ?? []),
+        ),
+      ),
+    );
+    return 0;
+  } catch (error) {
+    console.error(`Jina batch of ${pending.length} files failed:`, error);
+    return pending.length;
+  }
 }
 
 async function updateJobProgress(
@@ -752,31 +749,17 @@ export async function runIndexingJob(
     let modifiedFiles = 0;
     const provider = await ensureProjectEmbeddingProvider(projectId);
     const pace = await indexingPace(projectId);
-    const voyageBuffer =
-      provider === "VOYAGE" ? new VoyageEmbedBuffer() : undefined;
-    const collectVoyageFailures = async () => {
-      if (!voyageBuffer) return;
-      await voyageBuffer.flush();
-      failedFiles += voyageBuffer.failed;
-      voyageBuffer.failed = 0;
-    };
 
     for (let index = 0; index < filesToIndex.length; ) {
-      if (!(await indexingJobIsOpen(jobId))) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!(await indexingJobIsOpen(jobId))) return;
       const batch = filesToIndex.slice(index, index + pace.concurrency);
       const names = batch.map((doc) => String(doc.metadata.source ?? "unknown"));
       const marked = await updateJobProgress(jobId, {
         statusDetail: activityLabel("Indexing", names),
       });
-      if (!marked) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!marked) return;
 
-      await Promise.all(
+      const prepared = await Promise.all(
         batch.map(async (doc) => {
           const filename = String(doc.metadata.source ?? "unknown");
           const sourcecode = String(doc.pageContent ?? "");
@@ -785,14 +768,16 @@ export async function runIndexingJob(
 
           try {
             if (existing?.contentHash !== contentHash) {
-              await processFileForIndexing({
+              const stored = await processFileForIndexing({
                 projectId,
                 branch,
                 doc,
                 provider,
-                voyageBuffer,
+                deferEmbed: provider !== "GEMINI",
               });
               modifiedFiles++;
+              processedFiles++;
+              return stored;
             }
           } catch (error) {
             failedFiles++;
@@ -800,8 +785,16 @@ export async function runIndexingJob(
           }
 
           processedFiles++;
+          return null;
         }),
       );
+
+      if (provider !== "GEMINI") {
+        const pending = prepared.filter(
+          (item): item is NonNullable<typeof item> => Boolean(item),
+        );
+        failedFiles += await saveJinaBatch(provider, pending);
+      }
 
       const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
@@ -809,10 +802,7 @@ export async function runIndexingJob(
         modifiedFiles,
         statusDetail: activityLabel("Indexing", names),
       });
-      if (!stillOpen) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!stillOpen) return;
 
       index += batch.length;
       if (pace.delayMs > 0 && index < filesToIndex.length) {
@@ -820,7 +810,6 @@ export async function runIndexingJob(
       }
     }
 
-    await collectVoyageFailures();
     if (!(await indexingJobIsOpen(jobId))) return;
 
     const removedFiles = existingRows
@@ -1021,28 +1010,14 @@ export async function runIncrementalIndexingJob(
     let addedFiles = 0;
     const provider = await ensureProjectEmbeddingProvider(projectId);
     const pace = await indexingPace(projectId);
-    const voyageBuffer =
-      provider === "VOYAGE" ? new VoyageEmbedBuffer() : undefined;
-    const collectVoyageFailures = async () => {
-      if (!voyageBuffer) return;
-      await voyageBuffer.flush();
-      failedFiles += voyageBuffer.failed;
-      voyageBuffer.failed = 0;
-    };
 
     for (let index = 0; index < pathsToFetch.length; ) {
-      if (!(await indexingJobIsOpen(jobId))) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!(await indexingJobIsOpen(jobId))) return;
       const batch = pathsToFetch.slice(index, index + pace.concurrency);
       const fetching = await updateJobProgress(jobId, {
         statusDetail: activityLabel("Fetching", batch),
       });
-      if (!fetching) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!fetching) return;
 
       const fetched = await Promise.all(
         batch.map(async (filename) => {
@@ -1059,17 +1034,14 @@ export async function runIncrementalIndexingJob(
       const indexing = await updateJobProgress(jobId, {
         statusDetail: activityLabel("Indexing", batch),
       });
-      if (!indexing) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!indexing) return;
 
-      await Promise.all(
+      const prepared = await Promise.all(
         fetched.map(async ({ filename, file }) => {
           if (!file) {
             failedFiles++;
             processedFiles++;
-            return;
+            return null;
           }
 
           const contentHash = hashContent(file.content);
@@ -1082,15 +1054,17 @@ export async function runIncrementalIndexingJob(
                 pageContent: file.content,
                 metadata: { source: filename, sha: file.sha },
               });
-              await processFileForIndexing({
+              const stored = await processFileForIndexing({
                 projectId,
                 branch,
                 doc,
                 provider,
-                voyageBuffer,
+                deferEmbed: provider !== "GEMINI",
               });
               if (isNew) addedFiles++;
               else modifiedFiles++;
+              processedFiles++;
+              return stored;
             }
           } catch (error) {
             failedFiles++;
@@ -1098,8 +1072,16 @@ export async function runIncrementalIndexingJob(
           }
 
           processedFiles++;
+          return null;
         }),
       );
+
+      if (provider !== "GEMINI") {
+        const pending = prepared.filter(
+          (item): item is NonNullable<typeof item> => Boolean(item),
+        );
+        failedFiles += await saveJinaBatch(provider, pending);
+      }
 
       const stillOpen = await updateJobProgress(jobId, {
         processedFiles,
@@ -1108,10 +1090,7 @@ export async function runIncrementalIndexingJob(
         modifiedFiles,
         statusDetail: activityLabel("Indexing", batch),
       });
-      if (!stillOpen) {
-        await collectVoyageFailures();
-        return;
-      }
+      if (!stillOpen) return;
 
       index += batch.length;
       if (pace.delayMs > 0 && index < pathsToFetch.length) {
@@ -1119,7 +1098,6 @@ export async function runIncrementalIndexingJob(
       }
     }
 
-    await collectVoyageFailures();
     if (!(await indexingJobIsOpen(jobId))) return;
 
     await finalizeBranchIndex({
